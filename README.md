@@ -257,6 +257,8 @@ ones get 501. Other features:
   nosniff`, and `Last-Modified`
 - subdirectories at any depth, with the same confinement and dotfile rules;
   only `index.html` (not `index.htm`) is used as a directory index
+- every response, errors included, carries
+  `Server: pqhttpd/1.0 (Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38)`
 
 Not implemented, by design: request bodies (any `Content-Length > 0` gets 413
 and any `Transfer-Encoding` gets 501, then the connection closes, so there's
@@ -327,7 +329,7 @@ notice when a new Go, rustls or Chrome changes something.
 python3 tests/run_tests.py --server ./pqhttpd --openssl /opt/openssl-3.5/bin/openssl
 ```
 
-This builds its own PKI and fixture tree and runs 230 end-to-end checks:
+This builds its own PKI and fixture tree and runs 232 end-to-end checks:
 - the Content-Type of every known extension and its edge cases, and nested
   subdirectories (index, redirect, dotfiles, traversal)
 - the TLS policy, including refusing TLS 1.2, X25519, P-384, every hybrid

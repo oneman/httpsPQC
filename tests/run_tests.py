@@ -29,7 +29,11 @@ ROOT = os.path.dirname(HERE)
 CNSA = ["-groups", "MLKEM1024", "-sigalgs", "mldsa87",
         "-ciphersuites", "TLS_AES_256_GCM_SHA384"]
 
+SERVER_HEADER = ("pqhttpd/1.0 (Copyright 2026 Richards American Defense Company, "
+                 "Commercial and Government Entity (CAGE) Code 9MY38)")
+
 results = []
+responses = []      # (status, Server field values) of every response parsed
 
 
 def check(name, cond, detail=""):
@@ -123,6 +127,7 @@ def parse_responses(buf, head=False):
         if not is_head and status not in (204, 304) and "content-length" in hdrs:
             n = int(hdrs["content-length"][0])
         out.append({"status": status, "headers": hdrs, "body": buf[:n], "line": lines[0]})
+        responses.append((status, hdrs.get("server")))
         buf = buf[n:]
     return out
 
@@ -777,6 +782,16 @@ def options_tests(args, opts, www, good):
         s.stop()
 
 
+def server_header_tests():
+    """Every response the suite has received so far, whatever its status."""
+    wrong = [r for r in responses if r[1] != [SERVER_HEADER]]
+    check("http: every response has the Server header with version and copyright",
+          responses and not wrong, "%d wrong, first %r" % (len(wrong), wrong[:1]))
+    missing = {200, 204, 301, 304, 400, 403, 404, 405, 414, 431, 501, 505} - {r[0] for r in responses}
+    check("http: Server header was checked on every kind of response", not missing,
+          "no response with status %s" % sorted(missing))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
@@ -806,6 +821,7 @@ def main():
         status_info_tests(args, opts, www, good, bad)
         startup_tests(args, opts, www, good, bad)
         options_tests(args, opts, www, good)
+        server_header_tests()
         time.sleep(0.5)
         log = srv.logtext()
         check("server: no connection process crashed", "died from signal" not in log,

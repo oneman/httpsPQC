@@ -73,6 +73,11 @@
 /* ------------------------------------------------------------------------ */
 
 #define SERVER_NAME         "pqhttpd"
+#define SERVER_VERSION      "1.0"
+/* Free text in Server must be an RFC 9110 comment, hence the parentheses. */
+#define SERVER_HDR          "Server: " SERVER_NAME "/" SERVER_VERSION \
+                            " (Copyright 2026 Richards American Defense Company, " \
+                            "Commercial and Government Entity (CAGE) Code 9MY38)\r\n"
 
 #define CNSA_CIPHERSUITE    "TLS_AES_256_GCM_SHA384"
 #define CNSA_GROUP          "MLKEM1024"
@@ -910,7 +915,7 @@ static bool send_head(struct conn *c, int status, const char *extra, const char 
 
     c->status = status;
     http_date(time(NULL), date, sizeof date);
-    ok = out_printf(c, "HTTP/1.1 %d %s\r\nDate: %s\r\nServer: " SERVER_NAME "\r\n",
+    ok = out_printf(c, "HTTP/1.1 %d %s\r\nDate: %s\r\n" SERVER_HDR,
                     status, reason(status), date);
     if (ok && ctype != NULL)
         ok = out_printf(c, "Content-Type: %s\r\nX-Content-Type-Options: nosniff\r\n", ctype);
