@@ -1,3 +1,5 @@
+# Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 """TLS 1.3 record decryption from an SSLKEYLOGFILE (optional pqproxy feature).
 
 Only used with `pqproxy --keylog FILE`.  The key log must be written by one of

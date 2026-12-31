@@ -1,3 +1,6 @@
+// Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+// SPDX-License-Identifier: Apache-2.0
+
 // Interop peer for run_interop_tests.py: crypto/tls restricted to ML-KEM-1024.
 //
 //	peer client ca.pem https://localhost:PORT/   print the body

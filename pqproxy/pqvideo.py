@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 """pqvideo: turn a pqproxy trace into a narrated explainer video.
 
     pqproxy.py -l 9443 -u 127.0.0.1:8443 --keylog keys.txt --trace demo.jsonl

@@ -1,7 +1,10 @@
+# Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 [package]
 name = "pq-interop-peer"
 version = "0.0.0"
 edition = "2021"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]

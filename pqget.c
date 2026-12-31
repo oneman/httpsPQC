@@ -1,3 +1,5 @@
+/* Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+ * SPDX-License-Identifier: Apache-2.0 */
 /*
  * pqget - HTTP/1.1 client for Linux over TLS 1.3 restricted to the NSA
  *         CNSA 2.0 suite; the counterpart of pqhttpd.

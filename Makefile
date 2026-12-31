@@ -1,3 +1,5 @@
+# Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 # pqhttpd (server) and pqget (client) - require OpenSSL >= 3.5, Linux.
 #
 #   make                                # use the system OpenSSL via pkg-config
