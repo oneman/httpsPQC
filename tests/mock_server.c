@@ -1,4 +1,4 @@
-/* Copyright 2026 Richards American Defense Company Commercial Government Entity Code 9MY38
+/* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
  * mock_server - test helper for pqget.  A CNSA 2.0 TLS 1.3 server (same
