@@ -5,6 +5,7 @@
 #   make asan                           # ASan + UBSan builds (*-asan)
 #   make test test-client               # end-to-end tests (python3)
 #   make test-proxy                     # pqproxy tests (python3)
+#   make test-interop INTEROP=...       # handshakes with other TLS stacks
 
 CC      ?= cc
 OPENSSL ?=
@@ -77,6 +78,14 @@ test-proxy: pqget pqhttpd
 	$(TEST_ENV) python3 pqproxy/tests/run_proxy_tests.py --client ./pqget --server ./pqhttpd \
 	    --openssl $(OPENSSL_BIN)
 
+# Handshakes with other TLS stacks. Name the peers in INTEROP, for example
+#   make test-interop INTEROP='--go go --boringssl /path/to/bssl'
+# (tests/run_interop_tests.py --help lists them).
+INTEROP ?= --go go
+test-interop: pqhttpd pqget
+	$(TEST_ENV) python3 tests/run_interop_tests.py --client ./pqget --server ./pqhttpd \
+	    --openssl $(OPENSSL_BIN) $(INTEROP)
+
 # libFuzzer harnesses (need clang with compiler-rt).
 fuzz: fuzz_parser fuzz_client
 fuzz_parser: tests/fuzz_parser.c pqhttpd.c
@@ -90,4 +99,4 @@ clean:
 	rm -f pqhttpd pqget mock_server pqhttpd-asan pqget-asan mock_server-asan \
 	    fuzz_parser fuzz_client
 
-.PHONY: all asan test test-client test-asan test-proxy fuzz clean
+.PHONY: all asan test test-client test-asan test-proxy test-interop fuzz clean

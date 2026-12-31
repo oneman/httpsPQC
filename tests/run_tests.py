@@ -12,6 +12,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import os
+import re
 import shutil
 import signal
 import socket
@@ -155,6 +156,9 @@ def make_pkis(opts, openssl):
     ossl(["req", "-new", "-key", os.path.join(good, "key.pem"), "-subj", "/CN=localhost", "-out", "mix.csr"], openssl, bad)
     ossl(["x509", "-req", "-in", "mix.csr", "-CA", "ec.pem", "-CAkey", "ec.key", "-sha384",
           "-CAcreateserial", "-out", "mix.pem"], openssl, bad)
+    # The good key in OpenSSL's default format, seed plus expanded key.
+    ossl(["pkey", "-in", os.path.join(good, "key.pem"), "-provparam",
+          "ml-dsa.output_formats=seed-priv", "-out", "both.key"], openssl, bad)
     # Mismatched ML-DSA-87 key.
     ossl(["genpkey", "-algorithm", "ML-DSA-87", "-out", "other.key"], openssl, bad)
     for f in os.listdir(bad):
@@ -575,6 +579,22 @@ def slow_tests(c):
         check("slow: drip-fed request killed at 30 s cap", 25 < dt < 50, "%.1fs" % dt)
 
 
+def mkcert_tests(args, good):
+    for name in ("key.pem", "ca.key"):
+        r = subprocess.run([args.openssl, "asn1parse", "-in", os.path.join(good, name)],
+                           capture_output=True, text=True)
+        # The seed-only choice of RFC 9881 is [0] IMPLICIT OCTET STRING (SIZE (32)).
+        check("mkcert: %s is seed-only (Go and BoringSSL need that)" % name,
+              re.search(r"OCTET STRING +\[HEX DUMP\]:8020[0-9A-F]{64}$", r.stdout, re.M),
+              r.stdout + r.stderr)
+    r = subprocess.run([args.openssl, "x509", "-in", os.path.join(good, "ca.pem"), "-noout", "-ext",
+                        "basicConstraints,keyUsage,subjectKeyIdentifier"], capture_output=True, text=True)
+    check("mkcert: root matches the CNSA certificate profile (no path length)",
+          "CA:TRUE" in r.stdout and "pathlen" not in r.stdout and
+          "Certificate Sign, CRL Sign" in r.stdout and "Subject Key Identifier" in r.stdout,
+          r.stdout + r.stderr)
+
+
 def startup_tests(args, opts, www, good, bad):
     cases = [
         ("ML-DSA-65 certificate", os.path.join(bad, "d65.pem"), os.path.join(bad, "d65.key"), "ML-DSA-87"),
@@ -591,6 +611,10 @@ def startup_tests(args, opts, www, good, bad):
             rc = None
         s.stop()
         check("startup: refuses %s" % name, rc == 1 and msg in s.logtext(), s.logtext()[-300:])
+    # mkcert.sh writes seed-only keys; OpenSSL's own default must work as well.
+    s = Server(args, opts, www, os.path.join(good, "cert.pem"), os.path.join(bad, "both.key"))
+    check("startup: accepts a seed+expanded private key", s.wait_ready(), s.logtext()[-300:])
+    s.stop()
     if os.geteuid() == 0:
         p = subprocess.run([args.server, "-c", os.path.join(good, "cert.pem"), "-k",
                             os.path.join(good, "key.pem"), "-p", str(free_port())],
@@ -723,6 +747,7 @@ def main():
         http_tests(c, www, srv)
         if not args.quick:
             slow_tests(c)
+        mkcert_tests(args, good)
         startup_tests(args, opts, www, good, bad)
         options_tests(args, opts, www, good)
         time.sleep(0.5)
