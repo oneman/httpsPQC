@@ -413,6 +413,157 @@ def policy_tests(good, other, bad):
           rc == EX_CONN and "verification failed" in err, (rc, err))
 
 
+class CA:
+    """An ML-DSA-87 CA with an `openssl ca` database, so it can revoke."""
+
+    def __init__(self, name, parent=None):
+        self.dir = os.path.join(TMP, "ca-" + name)
+        os.mkdir(self.dir)
+        with open(os.path.join(self.dir, "ca.cnf"), "w") as f:
+            f.write("[ca]\ndefault_ca = d\n[d]\ndatabase = index.txt\ncrlnumber = crlnumber\n"
+                    "default_md = default\ncrl_extensions = crl\n[crl]\nauthorityKeyIdentifier = keyid\n")
+        open(os.path.join(self.dir, "index.txt"), "w").close()
+        with open(os.path.join(self.dir, "crlnumber"), "w") as f:
+            f.write("01\n")
+        self.pem, self.key = os.path.join(self.dir, "ca.pem"), os.path.join(self.dir, "ca.key")
+        self.serial = 1
+        ext = "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
+        if parent:
+            parent.issue(self.dir, "ca", name, ext + "authorityKeyIdentifier=keyid\n")
+        else:
+            self._csr(self.dir, "ca", name, ext)
+            ossl("x509", "-req", "-in", "ca.csr", "-key", "ca.key", "-extfile", "ca.ext",
+                 "-out", "ca.pem", cwd=self.dir)
+
+    @staticmethod
+    def _csr(d, base, cn, ext):
+        with open(os.path.join(d, base + ".ext"), "w") as f:
+            f.write(ext)
+        ossl("genpkey", "-algorithm", "ML-DSA-87", "-out", base + ".key", cwd=d)
+        ossl("req", "-new", "-key", base + ".key", "-subj", "/CN=" + cn, "-out", base + ".csr", cwd=d)
+
+    def issue(self, d, base, cn, ext):
+        self._csr(d, base, cn, ext)
+        self.serial += 1
+        ossl("x509", "-req", "-in", base + ".csr", "-CA", self.pem, "-CAkey", self.key, "-set_serial",
+             str(self.serial), "-extfile", base + ".ext", "-out", base + ".pem", cwd=d)
+
+    def server(self, *chain):
+        """Issue a localhost certificate; returns its directory (cert.pem has the chain)."""
+        d = os.path.join(self.dir, "srv-%d" % self.serial)
+        os.mkdir(d)
+        self.issue(d, "key", "localhost", LEAF_EXT.format(san="DNS:localhost"))
+        os.rename(os.path.join(d, "key.key"), os.path.join(d, "leaf.key"))
+        with open(os.path.join(d, "cert.pem"), "wb") as out:
+            for p in (os.path.join(d, "key.pem"),) + chain:
+                with open(p, "rb") as f:
+                    out.write(f.read())
+        os.rename(os.path.join(d, "leaf.key"), os.path.join(d, "key.pem"))
+        return d
+
+    def crl(self, name, *flags, revoke=None):
+        base = ["ca", "-config", "ca.cnf", "-cert", self.pem, "-keyfile", self.key]
+        if revoke:
+            ossl(*base, "-revoke", revoke, cwd=self.dir)
+        out = os.path.join(self.dir, name)
+        ossl(*base, "-gencrl", "-out", out, *(flags or ("-crldays", "30")), cwd=self.dir)
+        return out
+
+
+def revocation_tests(www):
+    pki = os.path.join(TMP, "crlpki")
+    os.mkdir(pki)
+    subprocess.run([os.path.join(ROOT, "mkcert.sh"), "localhost"], cwd=pki, check=True, capture_output=True,
+                   env=dict(os.environ, OPENSSL=A.openssl, CRL_URL="http://localhost/ca.crl"))
+    root, imposter = CA("root"), CA("imposter")
+    inter = CA("inter", root)
+    leaf = root.server()
+    deep = inter.server(inter.pem)
+    root_ok = root.crl("ok.crl")
+    inter_ok = inter.crl("ok.crl")
+
+    def bundle(name, *files):
+        out = os.path.join(TMP, name)
+        with open(out, "wb") as o:
+            for p in files:
+                with open(p, "rb") as f:
+                    o.write(f.read())
+        return out
+
+    def expect(name, srv, ca, crl, want, msg=None):
+        before = srv.text().count(" 200 ")
+        rc, out, err = pqget("-v", "-C", ca, *(("-R", crl) if crl else ()),
+                             "https://localhost:%d/hello.txt" % srv.port)
+        time.sleep(0.2)
+        sent = srv.text().count(" 200 ") - before
+        ok = rc == want and (out == b"hello world\n" if want == 0 else out == b"")
+        # A refused server must not have been sent a request.
+        check("revocation: " + name, ok and sent == (1 if want == 0 else 0) and (msg is None or msg in err),
+              (rc, sent, err))
+
+    srv = start_pqhttpd(www, pki)
+    try:
+        expect("mkcert.sh CRL_URL: its DER CRL is accepted", srv, os.path.join(pki, "ca.pem"),
+               os.path.join(pki, "ca.crl"), EX_OK, "revocation: checked")
+    finally:
+        srv.stop()
+
+    srv, dsrv = start_pqhttpd(www, leaf), start_pqhttpd(www, deep)
+    try:
+        expect("PEM CRL without the certificate -> accepted", srv, root.pem, root_ok, EX_OK, "revocation: checked")
+        fifo = os.path.join(TMP, "crl.fifo")
+        os.mkfifo(fifo)
+        w = subprocess.Popen(["cp", root_ok, fifo])
+        expect("CRL read from a pipe -> accepted", srv, root.pem, fifo, EX_OK, "revocation: checked")
+        w.wait(10)
+        expect("no -R -> not checked, and -v says so", srv, root.pem, None, EX_OK, "revocation: not checked")
+        expect("expired CRL -> 2", srv, root.pem,
+               root.crl("old.crl", "-crl_lastupdate", "20200101000000Z", "-crl_nextupdate", "20200201000000Z"),
+               EX_CONN, "CRL has expired")
+        expect("CRL from the future -> 2", srv, root.pem,
+               root.crl("future.crl", "-crl_lastupdate", "20900101000000Z", "-crl_nextupdate", "20900201000000Z"),
+               EX_CONN, "CRL is not yet valid")
+        expect("CRL of another CA -> 2", srv, root.pem, imposter.crl("ok.crl"), EX_CONN,
+               "unable to get certificate CRL")
+        with open(root_ok, "rb") as f:
+            pem = f.read()
+        ossl("crl", "-in", root_ok, "-outform", "DER", "-out", os.path.join(TMP, "bad.crl"), cwd=TMP)
+        with open(os.path.join(TMP, "bad.crl"), "r+b") as f:
+            f.seek(-1, os.SEEK_END)
+            last = f.read(1)[0]
+            f.seek(-1, os.SEEK_END)
+            f.write(bytes([last ^ 1]))
+        expect("CRL with a broken signature -> 2", srv, root.pem, os.path.join(TMP, "bad.crl"), EX_CONN,
+               "CRL signature failure")
+
+        expect("chain with an intermediate, both CRLs -> accepted", dsrv, root.pem,
+               bundle("both.crl", root_ok, inter_ok), EX_OK)
+        expect("intermediate's CRL missing -> 2", dsrv, root.pem, root_ok, EX_CONN, "unable to get certificate CRL")
+        expect("root's CRL missing -> 2", dsrv, root.pem, inter_ok, EX_CONN, "unable to get certificate CRL")
+
+        revoked = root.crl("revoked.crl", revoke=os.path.join(leaf, "cert.pem"))
+        expect("revoked server certificate -> 2, nothing sent", srv, root.pem, revoked, EX_CONN, "certificate revoked")
+        expect("another certificate of that CA is unaffected", dsrv, root.pem,
+               bundle("other.crl", revoked, inter_ok), EX_OK)
+        expect("revoked intermediate -> 2", dsrv, root.pem,
+               bundle("inter.crl", root.crl("revinter.crl", revoke=inter.pem), inter_ok), EX_CONN,
+               "certificate revoked")
+    finally:
+        srv.stop()
+        dsrv.stop()
+
+    for name, data in [("missing", None), ("empty", b""), ("garbage", b"not a CRL\n"), ("truncated DER", b"\x30\x82"),
+                       ("damaged second", pem + pem.replace(b"MII", b"!!!", 1))]:
+        fn = os.path.join(TMP, "unloadable.crl")
+        if data is None:
+            fn += "-none"
+        else:
+            with open(fn, "wb") as f:
+                f.write(data)
+        rc, _, err = pqget("-C", root.pem, "-R", fn, "https://localhost:1/")
+        check("revocation: %s CRL file -> 1" % name, rc == EX_LOCAL and "CRL" in err, (rc, err))
+
+
 def mock_tests(good):
     ca = os.path.join(good, "ca.pem")
 
@@ -593,6 +744,7 @@ def main():
         usage_tests(good)
         pqhttpd_tests(www, good, other)
         policy_tests(good, other, bad)
+        revocation_tests(www)
         mock_tests(good)
         leftovers = glob.glob(os.path.join(TMP, "**", "*.??????"), recursive=True)
         check("no temporary output files left anywhere", not leftovers, leftovers)

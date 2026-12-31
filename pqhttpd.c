@@ -59,6 +59,7 @@
 #include <openssl/provider.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
 #if OPENSSL_VERSION_NUMBER < 0x30500000L
 #error "OpenSSL 3.5 or newer is required (ML-KEM-1024 and ML-DSA-87 in TLS 1.3)"
@@ -1478,6 +1479,35 @@ static void check_cert_cnsa(X509 *x, const char *what)
             sig != NID_undef ? OBJ_nid2sn(sig) : "unknown algorithm");
 }
 
+/* The profile (section 11) has the server provide certificate status
+ * information, through CRL distribution points or OCSP.  Both are pointers
+ * the CA puts in the certificate. */
+static bool has_status_info(X509 *x)
+{
+    CRL_DIST_POINTS *dps = X509_get_ext_d2i(x, NID_crl_distribution_points, NULL, NULL);
+    AUTHORITY_INFO_ACCESS *aia = X509_get_ext_d2i(x, NID_info_access, NULL, NULL);
+    bool found = false;
+    int i;
+
+    for (i = 0; dps != NULL && i < sk_DIST_POINT_num(dps); i++)
+        if (sk_DIST_POINT_value(dps, i)->distpoint != NULL)
+            found = true;
+    for (i = 0; aia != NULL && i < sk_ACCESS_DESCRIPTION_num(aia); i++)
+        if (OBJ_obj2nid(sk_ACCESS_DESCRIPTION_value(aia, i)->method) == NID_ad_OCSP)
+            found = true;
+    CRL_DIST_POINTS_free(dps);
+    AUTHORITY_INFO_ACCESS_free(aia);
+    ERR_clear_error();                          /* a malformed extension counts as none */
+    return found;
+}
+
+static void check_status_info(X509 *x, const char *what)
+{
+    if ((X509_get_extension_flags(x) & EXFLAG_SS) == 0 && !has_status_info(x))
+        logmsg("warning: %s names no CRL distribution point or OCSP responder; "
+               "the CNSA 2.0 TLS profile requires one", what);
+}
+
 static SSL_CTX *make_ctx(void)
 {
     SSL_CTX *ctx;
@@ -1528,8 +1558,11 @@ static SSL_CTX *make_ctx(void)
     check_cert_cnsa(leaf, "server certificate");
     if (SSL_CTX_get0_chain_certs(ctx, &chain) != 1)
         die("cannot read certificate chain");
-    for (i = 0; chain != NULL && i < sk_X509_num(chain); i++)
+    check_status_info(leaf, "server certificate");
+    for (i = 0; chain != NULL && i < sk_X509_num(chain); i++) {
         check_cert_cnsa(sk_X509_value(chain, i), "chain certificate");
+        check_status_info(sk_X509_value(chain, i), "chain certificate");
+    }
 
     if (ASN1_TIME_cmp_time_t(X509_get0_notAfter(leaf), time(NULL)) == -1)
         logmsg("warning: server certificate has expired");

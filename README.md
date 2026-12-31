@@ -17,6 +17,7 @@ doesn't get a connection.
 | Key establishment ML-KEM-1024 {0x0202}, nothing else (no hybrids) | the only group configured; HRR used if the client's first key share is different | the only group offered |
 | Signatures ML-DSA-87 {0x0906}, nothing else | the only sigalg configured | the only sigalg offered |
 | Certificates signed with ML-DSA-87 | own chain checked at startup, else it refuses to start | every certificate in the verified chain, root included, must have an ML-DSA-87 key and signature |
+| Server provides certificate status: CRL distribution point or OCSP | the CA puts it in the certificate; pqhttpd warns at startup if it's missing | the profile sets no client rule here; `-R` checks the whole chain against CRLs |
 | No early data (0-RTT) | disabled; no tickets, no resumption | never resumes, so it never sends early data |
 | Session MUST fail if any part isn't CNSA | checked in the handshake and again after it | checked again after the handshake, before a single HTTP byte is sent |
 
@@ -55,8 +56,19 @@ openssl pkey -in key.pem -provparam ml-dsa.output_formats=seed-only -out key-see
 ```
 
 For real use, get the certificate from your organisation's CNSA 2.0 PKI. The
-profile also requires revocation information (CRL distribution points or
-OCSP) in the certificate; that is a property of your PKI, not of this server.
+profile (section 11) also requires a server to provide certificate status
+information, through a CRL distribution point or an OCSP responder. Your CA puts
+that pointer in the certificate; pqhttpd warns at startup when it is missing.
+It doesn't staple OCSP responses, which the profile leaves optional.
+
+To get a test certificate that has one, say where its CRL will be published:
+
+```sh
+CRL_URL=http://crl.example/ca.crl ./mkcert.sh myhost.example
+# -> also ca.crl, an empty CRL in DER, to publish at that URL
+```
+
+Without `CRL_URL` the test certificate has no pointer and pqhttpd warns about it.
 
 ## Run
 
@@ -156,6 +168,7 @@ pqget -C ca.pem -I https://host:8443/                  # HEAD, print headers
 | option | |
 |---|---|
 | `-C FILE` / `-P DIR` | trust anchors (default: the system store, which won't know your CNSA CA) |
+| `-R FILE` | check revocation against the CRLs in FILE: PEM, or a single one in DER. Every CA in the chain needs a current CRL there, the root included |
 | `-o FILE` | write to a temporary file, renamed to FILE only if every transfer succeeded; an existing FILE is never clobbered by a failed run |
 | `-I` / `-i` | HEAD and print the header / include the header in the output |
 | `-L` | follow redirects: https only, at most 10, dot segments resolved per RFC 3986 |
@@ -185,6 +198,16 @@ Exit status:
 - Every certificate in the chain, including the root, must be ML-DSA-87.
 - After the handshake it re-checks the version, cipher suite, group, the server's
   handshake signature and ALPN.
+
+- With `-R`, no certificate in the chain may be revoked. A CRL that is missing,
+  expired or badly signed is a failure, not a warning. pqget doesn't download
+  CRLs itself and has no OCSP; without `-R` it doesn't check revocation, and
+  `-v` says so. To use the CRL a CA publishes:
+
+  ```sh
+  curl -fsS -o ca.crl http://crl.example/ca.crl
+  pqget -C ca.pem -R ca.crl https://host:8443/
+  ```
 
 The chain rule matters. Stock OpenSSL verification happily accepts an
 ML-DSA-87 leaf signed by an ECDSA CA, and the tests prove pqget refuses it.
@@ -280,7 +303,7 @@ make OPENSSL=/opt/openssl-3.5 test-interop INTEROP='--go go'   # other TLS stack
 GitHub Actions runs all of these on every pull request, and once a week to
 notice when a new Go, rustls or Chrome changes something.
 
-**Client suite** (`tests/run_client_tests.py`, 133 checks, or 131 without
+**Client suite** (`tests/run_client_tests.py`, 152 checks, or 150 without
 `--fips-conf`):
 - **Against pqhttpd:** downloads, redirects, keep-alive, atomic `-o`, `-f`,
   pipes, IP literals, FIPS mode and 30 parallel clients.
@@ -290,6 +313,9 @@ notice when a new Go, rustls or Chrome changes something.
   certificate, an ECDSA-signed ML-DSA-87 leaf, a wrong host name, a wrong IP,
   an expired certificate and an untrusted CA. Each is refused, and a compliant
   control server is accepted.
+- **Revocation:** CRLs in DER and PEM, revoked server and intermediate
+  certificates, and CRLs that are missing, expired, not yet valid, from another
+  CA, badly signed or unreadable.
 - **Responses, against `tests/mock_server`:** 69 checks, including
   truncation with and without close_notify, chunked edge cases,
   smuggling-style headers, 1xx handling, bad status lines, header limits,
@@ -301,7 +327,7 @@ notice when a new Go, rustls or Chrome changes something.
 python3 tests/run_tests.py --server ./pqhttpd --openssl /opt/openssl-3.5/bin/openssl
 ```
 
-This builds its own PKI and fixture tree and runs 217 end-to-end checks:
+This builds its own PKI and fixture tree and runs 230 end-to-end checks:
 - the Content-Type of every known extension and its edge cases, and nested
   subdirectories (index, redirect, dotfiles, traversal)
 - the TLS policy, including refusing TLS 1.2, X25519, P-384, every hybrid
@@ -313,7 +339,8 @@ This builds its own PKI and fixture tree and runs 217 end-to-end checks:
 - 80 concurrent clients
 - the 408, idle and 30 s timeouts
 - refusing non-CNSA certificates at startup
-- the format of the keys and root certificate that `mkcert.sh` writes
+- the startup warning for a certificate without a CRL or OCSP pointer
+- the format of the keys, root certificate and CRL that `mkcert.sh` writes
 
 Add `--quick` to skip the 60 s of timeout tests. `make asan` builds an
 ASan/UBSan binary to run the same suite against.
@@ -349,9 +376,9 @@ These are worth being clear about:
   install exactly the provider version and build that the certificate's
   security policy lists. A FIPS provider you compiled yourself from another
   release is not validated.
-- **PKI:** certificate issuance, revocation and key protection (for example
-  an HSM) are outside these programs. pqget doesn't check revocation (CRL or
-  OCSP) itself.
+- **PKI:** certificate issuance, publishing revocations and key protection (for
+  example an HSM) are outside these programs. pqget checks revocation only when
+  you give it CRLs with `-R`.
 
 ## License
 

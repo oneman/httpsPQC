@@ -11,6 +11,8 @@
  *                     chain must carry an ML-DSA-87 key and signature
  *   also              no session resumption, no 0-RTT, certificate and
  *                     host name / IP address always verified (no override)
+ *   revocation        with -R, every certificate in the chain is checked
+ *                     against current CRLs; a missing or expired CRL fails
  *
  * Policy source: draft-becker-cnsa2-tls-profile (NSA) and the NSA CNSA 2.0
  * FAQ.  A server that does not meet it is refused before any HTTP data is
@@ -49,6 +51,7 @@
 #include <openssl/evp.h>
 #include <openssl/objects.h>
 #include <openssl/opensslv.h>
+#include <openssl/pem.h>
 #include <openssl/provider.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
@@ -91,6 +94,7 @@ enum { EX_OK = 0, EX_LOCAL = 1, EX_CONN = 2, EX_PROTO = 3, EX_HTTP = 4 };
 static struct {
     const char *cafile;
     const char *capath;
+    const char *crlfile;
     const char *outfile;
     const char *extra[MAX_EXTRA_HEADERS];
     int nextra;
@@ -101,7 +105,7 @@ static struct {
     bool fail;
     bool verbose;
     bool fips;
-} g_opt = { NULL, NULL, NULL, { NULL }, 0, DEFAULT_TIMEOUT,
+} g_opt = { NULL, NULL, NULL, NULL, { NULL }, 0, DEFAULT_TIMEOUT,
             false, false, false, false, false, false };
 
 static char g_err[1024];
@@ -1251,6 +1255,59 @@ static int read_body(struct conn *c, const struct resp *r, bool head_req, struct
 /* TLS                                                                       */
 /* ------------------------------------------------------------------------ */
 
+/* Require every certificate in the chain to be covered by a CRL from file (one
+ * or more in PEM, or a single one in DER as CAs publish them).  OpenSSL checks
+ * the CRL's signature against the issuing CA in the chain, so the ML-DSA-87
+ * rule in check_session() covers the CRL too, and it treats a CRL that is
+ * missing, not yet valid or past nextUpdate as a verification failure. */
+static bool load_crls(SSL_CTX *ctx, const char *file)
+{
+    X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+    FILE *f = fopen(file, "rbe");
+    int first = f != NULL ? getc(f) : EOF, n = 0;
+    BIO *in = NULL;
+    X509_CRL *crl;
+    bool ok = false;
+
+    if (first == EOF) {
+        seterr("cannot read CRLs from %s: %s", file,
+               f == NULL || ferror(f) ? strerror(errno) : "empty file");
+        goto out;
+    }
+    /* Read in one pass, so that a pipe such as <(...) works. */
+    if (ungetc(first, f) == EOF || (in = BIO_new_fp(f, BIO_NOCLOSE)) == NULL)
+        goto bad;
+    if (first == 0x30) {                    /* a DER SEQUENCE, else PEM */
+        crl = d2i_X509_CRL_bio(in, NULL);
+        ok = crl != NULL && X509_STORE_add_crl(store, crl) == 1;
+        X509_CRL_free(crl);
+    } else {
+        while ((crl = PEM_read_bio_X509_CRL(in, NULL, NULL, NULL)) != NULL) {
+            ok = X509_STORE_add_crl(store, crl) == 1;
+            X509_CRL_free(crl);
+            if (!ok)
+                goto bad;
+            n++;
+        }
+        /* The only good way for the loop to end is running out of PEM blocks. */
+        ok = n > 0 && ERR_GET_LIB(ERR_peek_last_error()) == ERR_LIB_PEM &&
+             ERR_GET_REASON(ERR_peek_last_error()) == PEM_R_NO_START_LINE;
+    }
+    if (!ok)
+        goto bad;
+    ERR_clear_error();
+    ok = X509_VERIFY_PARAM_set_flags(SSL_CTX_get0_param(ctx),
+                                     X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL) == 1;
+bad:
+    if (!ok)
+        seterr("cannot load CRLs from %s: %s", file, ssl_errstr());
+out:
+    BIO_free(in);
+    if (f != NULL)
+        fclose(f);
+    return ok;
+}
+
 static SSL_CTX *make_ctx(void)
 {
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
@@ -1287,6 +1344,10 @@ static SSL_CTX *make_ctx(void)
         }
     } else if (SSL_CTX_set_default_verify_paths(ctx) != 1) {
         seterr("cannot load the system trust store: %s", ssl_errstr());
+        SSL_CTX_free(ctx);
+        return NULL;
+    }
+    if (g_opt.crlfile != NULL && !load_crls(ctx, g_opt.crlfile)) {
         SSL_CTX_free(ctx);
         return NULL;
     }
@@ -1518,6 +1579,10 @@ static struct conn *open_conn(SSL_CTX *ctx, const struct url *u)
     vlog("server certificate: %s, issuer %s", subj, iss);
     vlog("verified chain of %d certificate(s), all ML-DSA-87; name %s matches",
          sk_X509_num(SSL_get0_verified_chain(c->ssl)), u->host);
+    if (g_opt.crlfile != NULL)
+        vlog("revocation: checked, no certificate in the chain is on its CA's CRL");
+    else
+        vlog("revocation: not checked (no -R)");
     return c;
 }
 
@@ -1788,6 +1853,8 @@ static void usage(void)
         "response bodies to standard output.\n\n"
         "  -C FILE   trust anchors (PEM); default: the system trust store\n"
         "  -P DIR    trust anchor directory (OpenSSL hashed format)\n"
+        "  -R FILE   check revocation: CRLs of every CA in the chain (PEM, or one in\n"
+        "            DER); a revoked certificate or a missing or expired CRL fails\n"
         "  -o FILE   write to FILE instead of stdout (via a temporary file that is\n"
         "            renamed only when every transfer succeeded)\n"
         "  -I        send HEAD and print the response header\n"
@@ -1830,10 +1897,11 @@ int main(int argc, char **argv)
     SSL_CTX *ctx;
     int opt, i, rc = EX_OK;
 
-    while ((opt = getopt(argc, argv, "C:P:o:IiLfH:m:Fvh")) != -1) {
+    while ((opt = getopt(argc, argv, "C:P:R:o:IiLfH:m:Fvh")) != -1) {
         switch (opt) {
         case 'C': g_opt.cafile = optarg; break;
         case 'P': g_opt.capath = optarg; break;
+        case 'R': g_opt.crlfile = optarg; break;
         case 'o': g_opt.outfile = optarg; break;
         case 'I': g_opt.head = true; break;
         case 'i': g_opt.include = true; break;
