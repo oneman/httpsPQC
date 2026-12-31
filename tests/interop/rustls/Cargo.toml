@@ -1,0 +1,8 @@
+[package]
+name = "pq-interop-peer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rustls = "0.23.49"

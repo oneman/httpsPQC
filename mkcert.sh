@@ -2,6 +2,8 @@
 # Create a test PKI for pqhttpd, everything ML-DSA-87 (CNSA 2.0):
 #   ca.pem / ca.key       self-signed test CA (give ca.pem to clients)
 #   cert.pem / key.pem    server certificate signed by the CA, and its key
+# Keys are written seed-only (RFC 9881). OpenSSL's default, seed plus expanded
+# key, is refused by Go and BoringSSL.
 #
 # usage: ./mkcert.sh [hostname]        (default: localhost)
 # Needs OpenSSL >= 3.5; set OPENSSL=/path/to/openssl to pick a binary.
@@ -26,7 +28,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 cat > "$tmp/ca.ext" <<EOF
-basicConstraints = critical, CA:TRUE, pathlen:0
+basicConstraints = critical, CA:TRUE
 keyUsage = critical, keyCertSign, cRLSign
 subjectKeyIdentifier = hash
 EOF
@@ -44,12 +46,17 @@ authorityKeyIdentifier = keyid
 subjectAltName = $SAN
 EOF
 
-"$OPENSSL" genpkey -algorithm ML-DSA-87 -out ca.key
+genkey() {
+    "$OPENSSL" genpkey -algorithm ML-DSA-87 \
+        -provparam ml-dsa.output_formats=seed-only -out "$1"
+}
+
+genkey ca.key
 "$OPENSSL" req -new -key ca.key -subj "/CN=pqhttpd test CA" -out "$tmp/ca.csr"
 "$OPENSSL" x509 -req -in "$tmp/ca.csr" -key ca.key -days "$DAYS" \
     -extfile "$tmp/ca.ext" -out ca.pem 2>/dev/null
 
-"$OPENSSL" genpkey -algorithm ML-DSA-87 -out key.pem
+genkey key.pem
 "$OPENSSL" req -new -key key.pem -subj "/CN=$HOST" -out "$tmp/srv.csr"
 "$OPENSSL" x509 -req -in "$tmp/srv.csr" -CA ca.pem -CAkey ca.key \
     -CAcreateserial -CAserial "$tmp/ca.srl" -days "$DAYS" \

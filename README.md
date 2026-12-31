@@ -46,6 +46,14 @@ OPENSSL=/opt/openssl-3.5/bin/openssl ./mkcert.sh myhost.example
 # -> ca.pem (give to clients), cert.pem, key.pem
 ```
 
+It writes private keys seed-only. OpenSSL by default writes the seed and the
+expanded key together, which pqhttpd accepts but Go and BoringSSL refuse. To
+convert such a key:
+
+```sh
+openssl pkey -in key.pem -provparam ml-dsa.output_formats=seed-only -out key-seed.pem
+```
+
 For real use, get the certificate from your organisation's CNSA 2.0 PKI. The
 profile also requires revocation information (CRL distribution points or
 OCSP) in the certificate; that is a property of your PKI, not of this server.
@@ -75,9 +83,9 @@ Logs go to stderr, one line per handshake and per request.
 
 ## Clients
 
-Browsers won't connect. They use hybrid X25519MLKEM768 and classical
-certificates, which this profile forbids. Use **pqget** (below), or any client
-built on OpenSSL ≥ 3.5 that offers ML-KEM-1024:
+Few clients offer ML-KEM-1024 unless they are told to, so nearly all of them
+need some configuration. **pqget** (below) needs none. Anything built on OpenSSL
+≥ 3.5 has to name the group:
 
 ```sh
 openssl s_client -connect host:8443 -CAfile ca.pem -groups MLKEM1024
@@ -87,6 +95,54 @@ curl --curves MLKEM1024 --cacert ca.pem https://host:8443/   # curl linked to Op
 (Both were checked: OpenSSL 3.5.10 `s_client` and curl 8.23 built against it.)
 Note that curl enforces only the key exchange you name. It would still accept
 a classical certificate from a different server, which pqget won't.
+
+### Chrome
+
+With its default settings Chrome fails with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`,
+because it offers hybrid X25519MLKEM768 but not ML-KEM-1024. Chrome 150 and later
+can be told to offer it with two enterprise policies, and accepts ML-DSA
+certificates from a CA you install yourself (tested with Chrome 159 on Linux).
+
+On Linux, put this in `/etc/opt/chrome/policies/managed/pqhttpd.json`:
+
+```json
+{
+  "PreferSlowKexAlgorithms": "cnsa2",
+  "PreferSlowCiphers": "cnsa",
+  "CACertificates": ["<ca.pem as one line, without the BEGIN and END lines>"]
+}
+```
+
+This prints the value for `CACertificates`:
+
+```sh
+grep -v -- ----- ca.pem | tr -d '\n'
+```
+
+Restart Chrome, and check at `chrome://policy` that all three are listed. On
+Windows and macOS the same policies are set through Group Policy or a
+configuration profile; that hasn't been tested here.
+
+The CA becomes trusted for every site, so guard `ca.key`, or delete it once the
+certificate is signed. The two `PreferSlow` policies only reorder Chrome's
+preferences. Chrome still connects to ordinary sites, and it would still accept
+a classical server, so it's pqhttpd that enforces the profile here.
+
+### Other TLS libraries
+
+These complete a handshake with ML-KEM-1024 and ML-DSA-87 against pqhttpd (as
+clients) and pqget (as servers). `make test-interop` checks them.
+
+| library | what it needs |
+|---|---|
+| Go ≥ 1.27 | `CurvePreferences: []tls.CurveID{tls.MLKEM1024}`. **Clients** built with Go 1.27.4 or 1.27.5 fail: they leave ML-DSA out of `signature_algorithms_cert` ([golang/go#84037](https://github.com/golang/go/issues/84037)). 1.27.3 and 1.28rc1 work. |
+| rustls ≥ 0.23.49 | the aws-lc-rs provider with `kx_groups` set to `MLKEM1024` |
+| BoringSSL | group `MLKEM1024`; clients must also add `mldsa87` to the signature algorithms |
+| AWS-LC | group `MLKEM1024` |
+| wolfSSL | built with `--enable-mldsa --enable-mlkem --enable-tls-mlkem-standalone`, group `ML_KEM_1024` |
+
+NSS, Firefox's TLS library, also worked in both directions when tried by hand
+(3.136 beta). Firefox itself has not been tried.
 
 ## pqget, the client
 
@@ -205,7 +261,11 @@ Parsing is strict per RFC 9110/9112. The server returns 400 for any of these:
 ```sh
 make OPENSSL=/opt/openssl-3.5 test test-client   # release builds
 make OPENSSL=/opt/openssl-3.5 test-asan          # both suites under ASan/UBSan
+make OPENSSL=/opt/openssl-3.5 test-interop INTEROP='--go go'   # other TLS stacks
 ```
+
+GitHub Actions runs all of these on every pull request, and once a week to
+notice when a new Go, rustls or Chrome changes something.
 
 **Client suite** (`tests/run_client_tests.py`, 133 checks, or 131 without
 `--fips-conf`):
@@ -228,7 +288,7 @@ make OPENSSL=/opt/openssl-3.5 test-asan          # both suites under ASan/UBSan
 python3 tests/run_tests.py --server ./pqhttpd --openssl /opt/openssl-3.5/bin/openssl
 ```
 
-This builds its own PKI and fixture tree and runs 213 end-to-end checks:
+This builds its own PKI and fixture tree and runs 217 end-to-end checks:
 - the Content-Type of every known extension and its edge cases, and nested
   subdirectories (index, redirect, dotfiles, traversal)
 - the TLS policy, including refusing TLS 1.2, X25519, P-384, every hybrid
@@ -240,9 +300,16 @@ This builds its own PKI and fixture tree and runs 213 end-to-end checks:
 - 80 concurrent clients
 - the 408, idle and 30 s timeouts
 - refusing non-CNSA certificates at startup
+- the format of the keys and root certificate that `mkcert.sh` writes
 
 Add `--quick` to skip the 60 s of timeout tests. `make asan` builds an
 ASan/UBSan binary to run the same suite against.
+
+**Interop suite** (`tests/run_interop_tests.py`): real handshakes with TLS stacks
+that aren't OpenSSL: Go, rustls, BoringSSL, AWS-LC, wolfSSL and Chrome. Each
+peer has its own option and is skipped without it; `--help` lists them. A
+failure that is the peer's own bug is listed in `KNOWN` at the top of the script
+and reported without failing the run.
 
 `make fuzz` builds two libFuzzer harnesses:
 - `tests/fuzz_parser.c` covers the server's request parser and path
