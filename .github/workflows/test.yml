@@ -48,6 +48,10 @@ jobs:
       - run: make OPENSSL="$PREFIX" test
       - run: make OPENSSL="$PREFIX" test-client
       - run: make OPENSSL="$PREFIX" test-asan
+      - name: Install php-cgi
+        run: sudo apt-get update -q && sudo apt-get install -qy php8.3-cgi
+      - run: make OPENSSL="$PREFIX" test-php
+      - run: make OPENSSL="$PREFIX" test-php-asan
 
   interop:
     runs-on: ubuntu-24.04

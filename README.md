@@ -1,12 +1,14 @@
-# pqhttpd and pqget
+# pqhttpd, pqphphttpd and pqget
 
-Two small C programs for Linux:
+Three small C programs for Linux:
 
 - **pqhttpd** is a static-file HTTP/1.1 server that serves the current working
   directory.
+- **pqphphttpd**, the post quantum personal home page hypertext transport
+  protocol server, is pqhttpd that also runs PHP. See [below](#pqphphttpd-the-php-server).
 - **pqget** is a matching HTTP/1.1 client, a tiny strict `curl`.
 
-Both speak TLS 1.3 restricted to NSA's **CNSA 2.0** post-quantum suite, and
+All of them speak TLS 1.3 restricted to NSA's **CNSA 2.0** post-quantum suite, and
 nothing else is negotiable. A peer that can't do ML-KEM-1024 and ML-DSA-87
 doesn't get a connection.
 
@@ -27,6 +29,8 @@ doesn't get a connection.
 - OpenSSL ≥ 3.5 (tested with 3.5.10 LTS and 4.1.1). Ubuntu 24.04 and other
   distros that ship 3.0 need a newer OpenSSL, under a prefix.
 - gcc or clang
+- for pqphphttpd, `php-cgi` (tested with PHP 8.3; on Debian and Ubuntu,
+  `apt install php-cgi`)
 
 ## Build
 
@@ -222,6 +226,61 @@ ML-DSA-87 leaf signed by an ECDSA CA, and the tests prove pqget refuses it.
   64 KB and more than 256 fields.
 - **Interim responses:** 1xx responses are skipped, up to 10 of them.
 
+## pqphphttpd, the PHP server
+
+```sh
+cd /srv/www
+echo '<? phpinfo(); ?>' > index.php
+sudo pqphphttpd -c /etc/pqhttpd/cert.pem -k /etc/pqhttpd/key.pem -p 443 -u www-data
+```
+
+Then open it in a [configured Chrome](#chrome), or fetch it with
+`pqget -C ca.pem https://myhost.example/`.
+
+It takes pqhttpd's options and behaves the same for static files. In addition:
+
+| option | |
+|---|---|
+| `-P FILE` | the `php-cgi` to use, as an absolute path (default: `/usr/bin/php-cgi`, then `/usr/local/bin/php-cgi`). The command-line `php` is refused: it would run request bodies as code |
+| `-t SECS` | kill a script after this long without output (default 60) |
+| `-m MB` | largest request body for a script (default 8). PHP's `post_max_size` and `upload_max_filesize` apply as well |
+
+- **Scripts** are files ending in `.php`. `index.php` is a directory index and
+  comes before `index.html`. Every request starts its own `php-cgi`, so there is
+  no pool to configure, and nothing (opcode cache included) carries over from one
+  request to the next.
+- **Requests:** GET, HEAD, POST, PUT, PATCH and DELETE reach the script. A body
+  needs a `Content-Length`; chunked request bodies get 501.
+- **Responses** are sent as the script produces them. If a script crashes, or
+  goes silent after it has started to answer, the connection is cut, so the
+  client can tell a partial page from a whole one. Before that point it's a 502
+  or 504.
+- **Short tags:** `<? ... ?>` works, although distributions turn it off in
+  `php.ini`. The catch is that a literal `<?xml` in a `.php` file has to be
+  echoed. To turn short tags off, put `short_open_tag=0` in a `.user.ini` file in
+  the site's top directory.
+- **`$_SERVER`** has the usual CGI variables, plus `SSL_PROTOCOL`, `SSL_CIPHER`,
+  `SSL_KEY_EXCHANGE` and `SSL_SERVER_SIGNATURE`. Request fields whose names
+  contain anything but letters, digits and `-` are dropped, and so is `Proxy`
+  ([httpoxy](https://httpoxy.org/)). `SERVER_NAME` is what the client sent as
+  `Host`, so don't trust it.
+- **Source stays private:** `.phtml`, `.phar`, `.phps`, `.inc` and copies such as
+  `config.php~` or `config.php.bak` get 403. A symlink with another extension
+  that leads to a `.php` file runs it.
+- **Log:** what PHP writes to stderr goes to the server's log, escaped.
+- **Not supported:** `PATH_INFO` (`/index.php/some/path` is 404), URL rewriting
+  and FastCGI (php-fpm).
+
+**Scripts are trusted code.** They run as the `-u` user, and the path confinement
+described below covers requests, not what a script itself opens. They can't read
+the server's memory, and they can't read the private key *if* you start as root
+and keep the key file readable by root only. pqphphttpd warns at startup when
+that isn't so. Because of `PR_SET_NO_NEW_PRIVS`, scripts can't use setuid
+programs, which includes some systems' `sendmail` and therefore PHP's `mail()`.
+
+`phpinfo()` shows visitors a lot about the machine. Delete the page when you've
+seen it.
+
 ## pqproxy, the explainer
 
 `pqproxy/` holds a relay you put between a client and pqhttpd. It explains
@@ -351,7 +410,14 @@ peer has its own option and is skipped without it; `--help` lists them. A
 failure that is the peer's own bug is listed in `KNOWN` at the top of the script
 and reported without failing the run.
 
-`make fuzz` builds two libFuzzer harnesses:
+**PHP suite** (`make test-php`, needs `php-cgi`): 139 checks of what pqphphttpd
+adds, in `tests/run_php_tests.py`, and then the server suite above run against
+pqphphttpd. They cover the `phpinfo()` page, the CGI environment, bodies and
+their framing, uploads, malformed script output, timeouts, crashes, vanished
+clients, source disclosure, and what a script can reach of the server.
+`make test-php-asan` does the same with the ASan/UBSan build.
+
+`make fuzz` builds three libFuzzer harnesses:
 - `tests/fuzz_parser.c` covers the server's request parser and path
   normaliser. It asserts that a normalised path never contains an empty, `.`
   or `..` segment, a leading `/`, a control byte or (by default) a dotfile,
@@ -359,6 +425,9 @@ and reported without failing the run.
 - `tests/fuzz_client.c` covers the client's whole response reader, URL parsing
   and redirect resolution. It asserts that body output never exceeds the input
   and that request targets are always clean.
+- `tests/fuzz_php.c` covers how pqphphttpd turns a request into a CGI
+  environment and a script's header section into a response. It asserts that
+  neither can carry an injected line, variable or `php-cgi` option.
 
 ## Compliance caveats
 
