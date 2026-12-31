@@ -1,0 +1,115 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"      # weekly, to catch changes in Go, rustls and Chrome
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    name: suites (OpenSSL ${{ matrix.openssl }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - openssl: 3.5.10
+            sha256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+          - openssl: 4.1.1
+            sha256: cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
+    env:
+      PREFIX: /home/runner/openssl-${{ matrix.openssl }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PREFIX }}
+          key: openssl-${{ matrix.openssl }}-${{ runner.os }}-1
+      - name: Build OpenSSL
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: .github/build-openssl.sh ${{ matrix.openssl }} ${{ matrix.sha256 }} "$PREFIX"
+      - run: make OPENSSL="$PREFIX"
+      - run: make OPENSSL="$PREFIX" test
+      - run: make OPENSSL="$PREFIX" test-client
+      - run: make OPENSSL="$PREFIX" test-asan
+
+  interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      OPENSSL_VERSION: 3.5.10
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+      BORINGSSL: 0.20261208.0
+      AWS_LC: v5.19.0
+      WOLFSSL: v5.9.6-stable
+      PREFIX: /home/runner/openssl-3.5.10
+      PEERS: /home/runner/peers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PREFIX }}
+          key: openssl-${{ env.OPENSSL_VERSION }}-${{ runner.os }}-1
+      - name: Build OpenSSL
+        if: steps.openssl.outputs.cache-hit != 'true'
+        run: .github/build-openssl.sh "$OPENSSL_VERSION" "$OPENSSL_SHA256" "$PREFIX"
+      - id: peers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PEERS }}
+          key: peers-${{ env.BORINGSSL }}-${{ env.AWS_LC }}-${{ env.WOLFSSL }}-${{ runner.os }}-1
+      - name: Build BoringSSL, AWS-LC and wolfSSL
+        if: steps.peers.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy ninja-build autoconf automake libtool
+          mkdir -p "$PEERS" && cd "$PEERS"
+          clone() { git -c advice.detachedHead=false clone -q --depth 1 -b "$1" "$2" "$3"; }
+          clone "$BORINGSSL" https://github.com/google/boringssl boringssl
+          cmake -GNinja -S boringssl -B boringssl/build -DCMAKE_BUILD_TYPE=Release
+          ninja -C boringssl/build bssl
+          clone "$AWS_LC" https://github.com/aws/aws-lc aws-lc
+          cmake -GNinja -S aws-lc -B aws-lc/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          ninja -C aws-lc/build bssl
+          clone "$WOLFSSL" https://github.com/wolfSSL/wolfssl wolfssl
+          cd wolfssl
+          ./autogen.sh
+          ./configure --disable-shared --enable-static --enable-mldsa --enable-mlkem \
+              --enable-tls-mlkem-standalone
+          make -j"$(nproc)"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+      - name: Build the rustls peer
+        run: cargo build --manifest-path tests/interop/rustls/Cargo.toml
+      - name: Let the tests write Chrome policies
+        run: |
+          sudo mkdir -p /etc/opt/chrome/policies/managed
+          sudo chown "$USER" /etc/opt/chrome/policies/managed
+      - name: Interop tests
+        run: |
+          make OPENSSL="$PREFIX" test-interop INTEROP="--go go \
+              --rustls tests/interop/rustls/target/debug/pq-interop-peer \
+              --boringssl $PEERS/boringssl/build/bssl \
+              --aws-lc $PEERS/aws-lc/build/tool/bssl \
+              --wolfssl $PEERS/wolfssl \
+              --chrome $(command -v google-chrome) \
+              --chrome-policy-dir /etc/opt/chrome/policies/managed"
