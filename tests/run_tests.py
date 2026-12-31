@@ -597,6 +597,59 @@ def mkcert_tests(args, good):
           r.stdout + r.stderr)
 
 
+def status_info_tests(args, opts, www, good, bad):
+    """The profile has servers provide a CRL distribution point or OCSP pointer."""
+    pki = os.path.join(bad, "status")
+    os.mkdir(pki)
+    env = dict(os.environ, OPENSSL=args.openssl)
+    for url in ("ftp://x/ca.crl", "http://x/a,b", "http://x/$HOME", "http://x/\nfoo=bar", "x"):
+        r = subprocess.run([os.path.join(ROOT, "mkcert.sh")], cwd=pki, env=dict(env, CRL_URL=url), capture_output=True)
+        check("mkcert: refuses CRL_URL %r" % url, r.returncode == 2 and not os.listdir(pki), r.stderr)
+    subprocess.run([os.path.join(ROOT, "mkcert.sh")], cwd=pki, check=True, capture_output=True,
+                   env=dict(env, CRL_URL="http://crl.example/ca.crl?x=1"))
+    r = subprocess.run([args.openssl, "x509", "-in", "cert.pem", "-noout", "-ext", "crlDistributionPoints"],
+                       cwd=pki, capture_output=True, text=True)
+    check("mkcert: CRL_URL becomes the CRL distribution point", "URI:http://crl.example/ca.crl?x=1" in r.stdout,
+          r.stdout + r.stderr)
+    r = subprocess.run([args.openssl, "crl", "-in", "ca.crl", "-inform", "DER", "-noout", "-text", "-CAfile", "ca.pem"],
+                       cwd=pki, capture_output=True, text=True)
+    check("mkcert: ca.crl is a valid ML-DSA-87 CRL in DER",
+          "verify OK" in r.stderr and "ML-DSA-87" in r.stdout and "No Revoked Certificates" in r.stdout,
+          r.stdout[:300] + r.stderr)
+    with open(os.path.join(pki, "ocsp.ext"), "w") as f:
+        f.write("authorityInfoAccess = OCSP;URI:http://ocsp.example/\n")
+    with open(os.path.join(pki, "issuer.ext"), "w") as f:
+        f.write("authorityInfoAccess = caIssuers;URI:http://ca.example/ca.cer\n")
+    for name in ("ocsp", "issuer"):
+        for cmd in (["req", "-new", "-key", "key.pem", "-subj", "/CN=localhost", "-out", "x.csr"],
+                    ["x509", "-req", "-in", "x.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "7",
+                     "-extfile", name + ".ext", "-out", name + ".pem"]):
+            subprocess.run([args.openssl] + cmd, cwd=pki, check=True, capture_output=True)
+    # A chain file whose second certificate, an intermediate by position, has no pointer.
+    with open(os.path.join(pki, "chain.pem"), "w") as out:
+        for n in ("cert.pem", "issuer.pem"):
+            with open(os.path.join(pki, n)) as f:
+                out.write(f.read())
+    with open(os.path.join(pki, "root.pem"), "w") as out:
+        for n in ("cert.pem", "ca.pem"):
+            with open(os.path.join(pki, n)) as f:
+                out.write(f.read())
+    for name, cert, key, want in [
+        ("no pointer", os.path.join(good, "cert.pem"), os.path.join(good, "key.pem"), "warning: server certificate names no"),
+        ("only a caIssuers pointer", "issuer.pem", "key.pem", "warning: server certificate names no"),
+        ("a CRL distribution point", "cert.pem", "key.pem", None),
+        ("an OCSP responder", "ocsp.pem", "key.pem", None),
+        ("a chain certificate without a pointer", "chain.pem", "key.pem", "warning: chain certificate names no"),
+        ("a self-signed root in the chain file", "root.pem", "key.pem", None),
+    ]:
+        s = Server(args, opts, www, os.path.join(pki, cert), os.path.join(pki, key))
+        up = s.wait_ready()
+        s.stop()
+        log = s.logtext()
+        check("startup: %s -> %s" % (name, "warns, still serves" if want else "no warning"),
+              up and (want in log if want else "names no" not in log), log[-400:])
+
+
 def startup_tests(args, opts, www, good, bad):
     cases = [
         ("ML-DSA-65 certificate", os.path.join(bad, "d65.pem"), os.path.join(bad, "d65.key"), "ML-DSA-87"),
@@ -750,6 +803,7 @@ def main():
         if not args.quick:
             slow_tests(c)
         mkcert_tests(args, good)
+        status_info_tests(args, opts, www, good, bad)
         startup_tests(args, opts, www, good, bad)
         options_tests(args, opts, www, good)
         time.sleep(0.5)
