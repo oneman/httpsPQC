@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 # Capture one real pqget -> pqhttpd connection through pqproxy, decrypted with
 # a key log, and (optionally) render it as a video.
 #

@@ -1,3 +1,5 @@
+// Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+// SPDX-License-Identifier: Apache-2.0
 //! Interop peer for run_interop_tests.py: rustls restricted to ML-KEM-1024.
 //!
 //!   client ca.pem PORT             print the response

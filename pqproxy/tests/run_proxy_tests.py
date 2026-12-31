@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 """End-to-end tests for pqproxy against the real pqhttpd, pqget and openssl.
 
     python3 pqproxy/tests/run_proxy_tests.py --client ./pqget --server ./pqhttpd \

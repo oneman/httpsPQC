@@ -352,3 +352,9 @@ These are worth being clear about:
 - **PKI:** certificate issuance, revocation and key protection (for example
   an HSM) are outside these programs. pqget doesn't check revocation (CRL or
   OCSP) itself.
+
+## License
+
+Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

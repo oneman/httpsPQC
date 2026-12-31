@@ -1,3 +1,5 @@
+/* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+ * SPDX-License-Identifier: Apache-2.0 */
 /*
  * libFuzzer harness for pqget: the response reader (status line, header
  * section, 1xx handling, Content-Length / chunked / close-delimited bodies,

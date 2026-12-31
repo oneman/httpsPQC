@@ -1,3 +1,5 @@
+// Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+// SPDX-License-Identifier: Apache-2.0
 // pqproxy web UI: animated sequence diagram + explanation card.
 //
 // Everything on screen is a pure function of a "show clock" (seconds), so the

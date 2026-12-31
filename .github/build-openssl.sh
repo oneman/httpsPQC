@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 # Build an OpenSSL release into a prefix, for CI.
 # usage: build-openssl.sh VERSION SHA256 PREFIX
 set -eu

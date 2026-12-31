@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 # Create a test PKI for pqhttpd, everything ML-DSA-87 (CNSA 2.0):
 #   ca.pem / ca.key       self-signed test CA (give ca.pem to clients)
 #   cert.pem / key.pem    server certificate signed by the CA, and its key

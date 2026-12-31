@@ -1,3 +1,5 @@
+# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# SPDX-License-Identifier: Apache-2.0
 """TLS record and handshake parser for pqproxy.
 
 Turns the two byte streams of one TCP connection into a list of plain
