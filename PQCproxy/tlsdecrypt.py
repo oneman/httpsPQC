@@ -1,9 +1,9 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-"""TLS 1.3 record decryption from an SSLKEYLOGFILE (optional pqproxy feature).
+"""TLS 1.3 record decryption from an SSLKEYLOGFILE (optional PQCproxy feature).
 
-Only used with `pqproxy --keylog FILE`.  The key log must be written by one of
-the two endpoints (for example pqget or pqhttpd linked against an OpenSSL
+Only used with `PQCproxy --keylog FILE`.  The key log must be written by one of
+the two endpoints (for example PQCurl or PQChttpd linked against an OpenSSL
 built with enable-sslkeylog, `openssl s_client -keylogfile`, or curl).
 
 Key schedule (RFC 8446 section 7):

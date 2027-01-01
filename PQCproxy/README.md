@@ -1,24 +1,24 @@
-# pqproxy: post-quantum TLS, explained packet by packet
+# PQCproxy: post-quantum TLS, explained packet by packet
 
-pqproxy sits between a client and pqhttpd. It relays every byte unchanged, and
+PQCproxy sits between a client and PQChttpd. It relays every byte unchanged, and
 shows each TLS record live in your browser as an animated sequence diagram
-with a plain-language explanation. `pqvideo.py` turns a captured session into
+with a plain-language explanation. `PQCvideo.py` turns a captured session into
 a narrated explainer video.
 
 ```
-pqget ──► pqproxy :9443 ──► pqhttpd :8443
-              │
-              └─► http://127.0.0.1:8080/   (live diagram + explanations)
+PQCurl ──► PQCproxy :9443 ──► PQChttpd :8443
+               │
+               └─► http://127.0.0.1:8080/   (live diagram + explanations)
 ```
 
 ```sh
-python3 pqproxy/pqproxy.py -l 9443 -u 127.0.0.1:8443
-pqget -C ca.pem https://localhost:9443/        # same certificate, other port
+python3 PQCproxy/PQCproxy.py -l 9443 -u 127.0.0.1:8443
+PQCurl -C ca.pem https://localhost:9443/        # same certificate, other port
 # open http://127.0.0.1:8080/
 ```
 
-The certificate still verifies, because TLS stays end to end between pqget and
-pqhttpd. The proxy is a plain TCP relay. It can't read or change the
+The certificate still verifies, because TLS stays end to end between PQCurl and
+PQChttpd. The proxy is a plain TCP relay. It can't read or change the
 connection, which is the point: ML-DSA-87's CertificateVerify would expose any
 attempt to sit in the middle.
 
@@ -52,7 +52,7 @@ Getting a key log:
 
 | endpoint | how |
 |---|---|
-| pqget / pqhttpd | build them against an OpenSSL ≥ 3.5 configured with `enable-sslkeylog`, then set `SSLKEYLOGFILE=keys.txt` |
+| PQCurl / PQChttpd | build them against an OpenSSL ≥ 3.5 configured with `enable-sslkeylog`, then set `SSLKEYLOGFILE=keys.txt` |
 | `openssl s_client` | `-keylogfile keys.txt` |
 | curl (OpenSSL ≥ 3.5) | `SSLKEYLOGFILE=keys.txt` |
 
@@ -68,7 +68,7 @@ use it on test traffic.
 | `--ui [HOST:]PORT` | the web page (default `127.0.0.1:8080`); `--no-ui` turns it off |
 | `--keylog FILE` | decrypt using this key log (needs `pip install cryptography`) |
 | `--hold SECS` | how long to wait for keys to appear in the key log (default 3) |
-| `--trace FILE` | append every event as JSON lines (input for `pqvideo.py`) |
+| `--trace FILE` | append every event as JSON lines (input for `PQCvideo.py`) |
 | `--replay FILE` | no relay: serve the page for a saved trace |
 | `-n NUM` | max concurrent connections (default 64) |
 | `-q` | no per-record lines on stderr |
@@ -82,14 +82,14 @@ appear as one step ("×1,024 records").
 The UI binds to localhost and only answers requests whose `Host` is
 the address it's bound to, which blocks DNS rebinding. Everything that came
 off the network is shown as text, never as HTML. To reach the UI under another
-name, set `PQPROXY_UI_HOSTS=name1,name2`.
+name, set `PQCPROXY_UI_HOSTS=name1,name2`.
 
 ## The video
 
 ```sh
-OPENSSL=/opt/openssl-3.5-keylog pqproxy/demo.sh demo     # capture one decrypted session
-python3 pqproxy/pqvideo.py demo/trace.jsonl -o pq.mp4 --voice-dir ~/kokoro
-python3 pqproxy/pqvideo.py demo/trace.jsonl -o pq-vertical.mp4 --portrait --voice-dir ~/kokoro
+OPENSSL=/opt/openssl-3.5-keylog PQCproxy/demo.sh demo     # capture one decrypted session
+python3 PQCproxy/PQCvideo.py demo/trace.jsonl -o PQC.mp4 --voice-dir ~/kokoro
+python3 PQCproxy/PQCvideo.py demo/trace.jsonl -o PQC-vertical.mp4 --portrait --voice-dir ~/kokoro
 ```
 
 The frames are the live page itself, rendered frame by frame in headless
@@ -126,7 +126,7 @@ make OPENSSL=/opt/openssl-3.5-keylog test-proxy
   non-TLS input, held records that keep arrival order, KeyUpdate, wrong keys,
   a key log that is rewritten while being read, HKDF-Expand-Label against the
   RFC 8448 vectors, and 3,000 iterations each of record and X.509 fuzzing.
-- `tests/run_proxy_tests.py`: end to end against real pqhttpd, pqget and
+- `tests/run_proxy_tests.py`: end to end against real PQChttpd, PQCurl and
   `openssl s_client`. It checks:
   - byte-identical relaying, including a 16 MB SHA-256-checked download
   - the exact sequence of records with and without keys, and that every
@@ -156,5 +156,5 @@ make OPENSSL=/opt/openssl-3.5-keylog test-proxy
 - Without a key log, the names of encrypted handshake messages are inferred
   from position and size. They are marked as such.
 - Decryption covers TLS 1.3 with AES-GCM and ChaCha20-Poly1305 suites, which
-  includes everything pqhttpd negotiates. It doesn't decrypt TLS 1.2, 0-RTT
+  includes everything PQChttpd negotiates. It doesn't decrypt TLS 1.2, 0-RTT
   data or QUIC.

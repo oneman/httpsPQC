@@ -1,25 +1,28 @@
-# pqhttpd, pqphphttpd and pqget
+# PQChttpd, PQCphphttpd and PQCurl
+
+**RADC PQC secure web application server and client operation tool.**
+Also called the **RAD PQC Secure Web Server**.
 
 Three small C programs for Linux:
 
-- **pqhttpd** is a static-file HTTP/1.1 server that serves the current working
+- **PQChttpd** is a static-file HTTP/1.1 server that serves the current working
   directory.
-- **pqphphttpd**, the post quantum personal home page hypertext transport
-  protocol server, is pqhttpd that also runs PHP. See [below](#pqphphttpd-the-php-server).
-- **pqget** is a matching HTTP/1.1 client, a tiny strict `curl`.
+- **PQCphphttpd**, the post quantum personal home page hypertext transport
+  protocol server, is PQChttpd that also runs PHP. See [below](#pqcphphttpd-the-php-server).
+- **PQCurl** is a matching HTTP/1.1 client, a tiny strict `curl`.
 
 All of them speak TLS 1.3 restricted to NSA's **CNSA 2.0** post-quantum suite, and
 nothing else is negotiable. A peer that can't do ML-KEM-1024 and ML-DSA-87
 doesn't get a connection.
 
-| CNSA 2.0 requirement (NSA CNSA 2.0 FAQ; draft-becker-cnsa2-tls-profile) | pqhttpd | pqget |
+| CNSA 2.0 requirement (NSA CNSA 2.0 FAQ; draft-becker-cnsa2-tls-profile) | PQChttpd | PQCurl |
 |---|---|---|
 | TLS 1.3 only, never 1.2 or lower | min = max = TLS 1.3 | same |
 | Cipher suite TLS_AES_256_GCM_SHA384 {0x13,0x02}, nothing else | the only suite configured | same |
 | Key establishment ML-KEM-1024 {0x0202}, nothing else (no hybrids) | the only group configured; HRR used if the client's first key share is different | the only group offered |
 | Signatures ML-DSA-87 {0x0906}, nothing else | the only sigalg configured | the only sigalg offered |
 | Certificates signed with ML-DSA-87 | own chain checked at startup, else it refuses to start | every certificate in the verified chain, root included, must have an ML-DSA-87 key and signature |
-| Server provides certificate status: CRL distribution point or OCSP | the CA puts it in the certificate; pqhttpd warns at startup if it's missing | the profile sets no client rule here; `-R` checks the whole chain against CRLs |
+| Server provides certificate status: CRL distribution point or OCSP | the CA puts it in the certificate; PQChttpd warns at startup if it's missing | the profile sets no client rule here; `-R` checks the whole chain against CRLs |
 | No early data (0-RTT) | disabled; no tickets, no resumption | never resumes, so it never sends early data |
 | Session MUST fail if any part isn't CNSA | checked in the handshake and again after it | checked again after the handshake, before a single HTTP byte is sent |
 
@@ -29,7 +32,7 @@ doesn't get a connection.
 - OpenSSL ≥ 3.5 (tested with 3.5.10 LTS and 4.1.1). Ubuntu 24.04 and other
   distros that ship 3.0 need a newer OpenSSL, under a prefix.
 - gcc or clang
-- for pqphphttpd, `php-cgi` (tested with PHP 8.3; on Debian and Ubuntu,
+- for PQCphphttpd, `php-cgi` (tested with PHP 8.3; on Debian and Ubuntu,
   `apt install php-cgi`)
 
 ## Build
@@ -52,7 +55,7 @@ OPENSSL=/opt/openssl-3.5/bin/openssl ./mkcert.sh myhost.example
 ```
 
 It writes private keys seed-only. OpenSSL by default writes the seed and the
-expanded key together, which pqhttpd accepts but Go and BoringSSL refuse. To
+expanded key together, which PQChttpd accepts but Go and BoringSSL refuse. To
 convert such a key:
 
 ```sh
@@ -62,7 +65,7 @@ openssl pkey -in key.pem -provparam ml-dsa.output_formats=seed-only -out key-see
 For real use, get the certificate from your organisation's CNSA 2.0 PKI. The
 profile (section 11) also requires a server to provide certificate status
 information, through a CRL distribution point or an OCSP responder. Your CA puts
-that pointer in the certificate; pqhttpd warns at startup when it is missing.
+that pointer in the certificate; PQChttpd warns at startup when it is missing.
 It doesn't staple OCSP responses, which the profile leaves optional.
 
 To get a test certificate that has one, say where its CRL will be published:
@@ -72,15 +75,15 @@ CRL_URL=http://crl.example/ca.crl ./mkcert.sh myhost.example
 # -> also ca.crl, an empty CRL in DER, to publish at that URL
 ```
 
-Without `CRL_URL` the test certificate has no pointer and pqhttpd warns about it.
+Without `CRL_URL` the test certificate has no pointer and PQChttpd warns about it.
 
 ## Run
 
 ```sh
 cd /srv/www
-pqhttpd -c /etc/pqhttpd/cert.pem -k /etc/pqhttpd/key.pem -p 8443
+PQChttpd -c /etc/PQChttpd/cert.pem -k /etc/PQChttpd/key.pem -p 8443
 # as root, to bind 443, then drop to an unprivileged user:
-sudo pqhttpd -c cert.pem -k key.pem -p 443 -u www-data
+sudo PQChttpd -c cert.pem -k key.pem -p 443 -u www-data
 ```
 
 | option | |
@@ -100,7 +103,7 @@ Logs go to stderr, one line per handshake and per request.
 ## Clients
 
 Few clients offer ML-KEM-1024 unless they are told to, so nearly all of them
-need some configuration. **pqget** (below) needs none. Anything built on OpenSSL
+need some configuration. **PQCurl** (below) needs none. Anything built on OpenSSL
 ≥ 3.5 has to name the group:
 
 ```sh
@@ -110,7 +113,7 @@ curl --curves MLKEM1024 --cacert ca.pem https://host:8443/   # curl linked to Op
 
 (Both were checked: OpenSSL 3.5.10 `s_client` and curl 8.23 built against it.)
 Note that curl enforces only the key exchange you name. It would still accept
-a classical certificate from a different server, which pqget won't.
+a classical certificate from a different server, which PQCurl won't.
 
 ### Chrome
 
@@ -119,7 +122,7 @@ because it offers hybrid X25519MLKEM768 but not ML-KEM-1024. Chrome 150 and late
 can be told to offer it with two enterprise policies, and accepts ML-DSA
 certificates from a CA you install yourself (tested with Chrome 159 on Linux).
 
-On Linux, put this in `/etc/opt/chrome/policies/managed/pqhttpd.json`:
+On Linux, put this in `/etc/opt/chrome/policies/managed/PQChttpd.json`:
 
 ```json
 {
@@ -142,12 +145,12 @@ configuration profile; that hasn't been tested here.
 The CA becomes trusted for every site, so guard `ca.key`, or delete it once the
 certificate is signed. The two `PreferSlow` policies only reorder Chrome's
 preferences. Chrome still connects to ordinary sites, and it would still accept
-a classical server, so it's pqhttpd that enforces the profile here.
+a classical server, so it's PQChttpd that enforces the profile here.
 
 ### Other TLS libraries
 
-These complete a handshake with ML-KEM-1024 and ML-DSA-87 against pqhttpd (as
-clients) and pqget (as servers). `make test-interop` checks them.
+These complete a handshake with ML-KEM-1024 and ML-DSA-87 against PQChttpd (as
+clients) and PQCurl (as servers). `make test-interop` checks them.
 
 | library | what it needs |
 |---|---|
@@ -160,13 +163,13 @@ clients) and pqget (as servers). `make test-interop` checks them.
 NSS, Firefox's TLS library, also worked in both directions when tried by hand
 (3.136 beta). Firefox itself has not been tried.
 
-## pqget, the client
+## PQCurl, the client
 
 ```sh
-pqget -C ca.pem https://host:8443/file.txt            # body to stdout
-pqget -C ca.pem -o file.bin https://host:8443/big.bin  # atomic write to a file
-pqget -C ca.pem -L -v https://host:8443/dir            # follow redirects, show TLS details
-pqget -C ca.pem -I https://host:8443/                  # HEAD, print headers
+PQCurl -C ca.pem https://host:8443/file.txt            # body to stdout
+PQCurl -C ca.pem -o file.bin https://host:8443/big.bin  # atomic write to a file
+PQCurl -C ca.pem -L -v https://host:8443/dir            # follow redirects, show TLS details
+PQCurl -C ca.pem -I https://host:8443/                  # HEAD, print headers
 ```
 
 | option | |
@@ -183,7 +186,7 @@ pqget -C ca.pem -I https://host:8443/                  # HEAD, print headers
 | `-v` | connection, TLS, certificate and header details on stderr (escaped) |
 
 Several URLs can be given; requests to the same host share one keep-alive
-connection. If the server dropped an idle connection, pqget retries once on a
+connection. If the server dropped an idle connection, PQCurl retries once on a
 fresh one.
 
 Exit status:
@@ -204,17 +207,17 @@ Exit status:
   handshake signature and ALPN.
 
 - With `-R`, no certificate in the chain may be revoked. A CRL that is missing,
-  expired or badly signed is a failure, not a warning. pqget doesn't download
+  expired or badly signed is a failure, not a warning. PQCurl doesn't download
   CRLs itself and has no OCSP; without `-R` it doesn't check revocation, and
   `-v` says so. To use the CRL a CA publishes:
 
   ```sh
   curl -fsS -o ca.crl http://crl.example/ca.crl
-  pqget -C ca.pem -R ca.crl https://host:8443/
+  PQCurl -C ca.pem -R ca.crl https://host:8443/
   ```
 
 The chain rule matters. Stock OpenSSL verification happily accepts an
-ML-DSA-87 leaf signed by an ECDSA CA, and the tests prove pqget refuses it.
+ML-DSA-87 leaf signed by an ECDSA CA, and the tests prove PQCurl refuses it.
 
 **How it reads responses** (RFC 9112, strictly):
 - **Framing:** Content-Length, chunked (extensions and trailers allowed) or
@@ -226,18 +229,18 @@ ML-DSA-87 leaf signed by an ECDSA CA, and the tests prove pqget refuses it.
   64 KB and more than 256 fields.
 - **Interim responses:** 1xx responses are skipped, up to 10 of them.
 
-## pqphphttpd, the PHP server
+## PQCphphttpd, the PHP server
 
 ```sh
 cd /srv/www
 echo '<? phpinfo(); ?>' > index.php
-sudo pqphphttpd -c /etc/pqhttpd/cert.pem -k /etc/pqhttpd/key.pem -p 443 -u www-data
+sudo PQCphphttpd -c /etc/PQChttpd/cert.pem -k /etc/PQChttpd/key.pem -p 443 -u www-data
 ```
 
 Then open it in a [configured Chrome](#chrome), or fetch it with
-`pqget -C ca.pem https://myhost.example/`.
+`PQCurl -C ca.pem https://myhost.example/`.
 
-It takes pqhttpd's options and behaves the same for static files. In addition:
+It takes PQChttpd's options and behaves the same for static files. In addition:
 
 | option | |
 |---|---|
@@ -274,24 +277,24 @@ It takes pqhttpd's options and behaves the same for static files. In addition:
 **Scripts are trusted code.** They run as the `-u` user, and the path confinement
 described below covers requests, not what a script itself opens. They can't read
 the server's memory, and they can't read the private key *if* you start as root
-and keep the key file readable by root only. pqphphttpd warns at startup when
+and keep the key file readable by root only. PQCphphttpd warns at startup when
 that isn't so. Because of `PR_SET_NO_NEW_PRIVS`, scripts can't use setuid
 programs, which includes some systems' `sendmail` and therefore PHP's `mail()`.
 
 `phpinfo()` shows visitors a lot about the machine. Delete the page when you've
 seen it.
 
-## pqproxy, the explainer
+## PQCproxy, the explainer
 
-`pqproxy/` holds a relay you put between a client and pqhttpd. It explains
+`PQCproxy/` holds a relay you put between a client and PQChttpd. It explains
 every TLS record live in your browser as an animated diagram: the ML-KEM-1024
 key shares, the ML-DSA-87 certificate and signature, and the encrypted
-records. Given a key log, it decrypts them too. `pqproxy/pqvideo.py` turns a
-captured session into a narrated video. See [pqproxy/README.md](pqproxy/README.md).
+records. Given a key log, it decrypts them too. `PQCproxy/PQCvideo.py` turns a
+captured session into a narrated video. See [PQCproxy/README.md](PQCproxy/README.md).
 
 ```sh
-python3 pqproxy/pqproxy.py -l 9443 -u 127.0.0.1:8443   # then open http://127.0.0.1:8080/
-pqget -C ca.pem https://localhost:9443/
+python3 PQCproxy/PQCproxy.py -l 9443 -u 127.0.0.1:8443   # then open http://127.0.0.1:8080/
+PQCurl -C ca.pem https://localhost:9443/
 ```
 
 ## HTTP behaviour
@@ -317,7 +320,7 @@ ones get 501. Other features:
 - subdirectories at any depth, with the same confinement and dotfile rules;
   only `index.html` (not `index.htm`) is used as a directory index
 - every response, errors included, carries
-  `Server: pqhttpd/1.0 (Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38)`
+  `Server: PQChttpd/1.0 (Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38)`
 
 Not implemented, by design: request bodies (any `Content-Length > 0` gets 413
 and any `Transfer-Encoding` gets 501, then the connection closes, so there's
@@ -366,7 +369,7 @@ notice when a new Go, rustls or Chrome changes something.
 
 **Client suite** (`tests/run_client_tests.py`, 152 checks, or 150 without
 `--fips-conf`):
-- **Against pqhttpd:** downloads, redirects, keep-alive, atomic `-o`, `-f`,
+- **Against PQChttpd:** downloads, redirects, keep-alive, atomic `-o`, `-f`,
   pipes, IP literals, FIPS mode and 30 parallel clients.
 - **Policy, against `openssl s_server`** (an independent implementation)
   configured to break one rule at a time: TLS 1.2, X25519, P-384, both hybrids,
@@ -385,7 +388,7 @@ notice when a new Go, rustls or Chrome changes something.
 **Server suite:**
 
 ```sh
-python3 tests/run_tests.py --server ./pqhttpd --openssl /opt/openssl-3.5/bin/openssl
+python3 tests/run_tests.py --server ./PQChttpd --openssl /opt/openssl-3.5/bin/openssl
 ```
 
 This builds its own PKI and fixture tree and runs 232 end-to-end checks:
@@ -412,9 +415,9 @@ peer has its own option and is skipped without it; `--help` lists them. A
 failure that is the peer's own bug is listed in `KNOWN` at the top of the script
 and reported without failing the run.
 
-**PHP suite** (`make test-php`, needs `php-cgi`): 139 checks of what pqphphttpd
+**PHP suite** (`make test-php`, needs `php-cgi`): 139 checks of what PQCphphttpd
 adds, in `tests/run_php_tests.py`, and then the server suite above run against
-pqphphttpd. They cover the `phpinfo()` page, the CGI environment, bodies and
+PQCphphttpd. They cover the `phpinfo()` page, the CGI environment, bodies and
 their framing, uploads, malformed script output, timeouts, crashes, vanished
 clients, source disclosure, and what a script can reach of the server.
 `make test-php-asan` does the same with the ASan/UBSan build.
@@ -427,7 +430,7 @@ clients, source disclosure, and what a script can reach of the server.
 - `tests/fuzz_client.c` covers the client's whole response reader, URL parsing
   and redirect resolution. It asserts that body output never exceeds the input
   and that request targets are always clean.
-- `tests/fuzz_php.c` covers how pqphphttpd turns a request into a CGI
+- `tests/fuzz_php.c` covers how PQCphphttpd turns a request into a CGI
   environment and a script's header section into a response. It asserts that
   neither can carry an injected line, variable or `php-cgi` option.
 
@@ -448,7 +451,7 @@ These are worth being clear about:
   security policy lists. A FIPS provider you compiled yourself from another
   release is not validated.
 - **PKI:** certificate issuance, publishing revocations and key protection (for
-  example an HSM) are outside these programs. pqget checks revocation only when
+  example an HSM) are outside these programs. PQCurl checks revocation only when
   you give it CRLs with `-R`.
 
 ## License

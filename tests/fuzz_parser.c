@@ -1,16 +1,16 @@
 /* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
- * libFuzzer harness for pqhttpd's request parser and path normaliser.
+ * libFuzzer harness for PQChttpd's request parser and path normaliser.
  *
- *   clang -g -O1 -fsanitize=fuzzer,address,undefined -DPQHTTPD_NO_MAIN \
+ *   clang -g -O1 -fsanitize=fuzzer,address,undefined -DPQCHTTPD_NO_MAIN \
  *         -I$OPENSSL/include tests/fuzz_parser.c -L$OPENSSL/lib -lssl -lcrypto
  *
  * Besides memory safety it asserts the path invariants the filesystem layer
  * relies on: the relative path never starts with '/', never contains an
  * empty, "." or ".." segment, never contains NUL, and hides dotfiles.
  */
-#include "../pqhttpd.c"
+#include "../PQChttpd.c"
 
 /* mime_type() must return a constant, header-safe "type/subtype" string. */
 static void check_mime(const char *rel)

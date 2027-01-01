@@ -1,11 +1,11 @@
 /* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
- * libFuzzer harness for the parts of pqphphttpd that pqhttpd doesn't have:
+ * libFuzzer harness for the parts of PQCphphttpd that PQChttpd doesn't have:
  * turning a request into a CGI environment, and a script's header section
  * into a response.
  *
- *   clang -g -O1 -fsanitize=fuzzer,address,undefined -DPQPHPHTTPD_NO_MAIN \
+ *   clang -g -O1 -fsanitize=fuzzer,address,undefined -DPQCPHPHTTPD_NO_MAIN \
  *         -I$OPENSSL/include tests/fuzz_php.c -L$OPENSSL/lib -lssl -lcrypto
  *
  * Besides memory safety it asserts that every environment string is a
@@ -13,7 +13,7 @@
  * php-cgi will not drop our options over the query string, and that a script
  * cannot smuggle a line break or a connection-level field into the response.
  */
-#include "../pqphphttpd.c"
+#include "../PQCphphttpd.c"
 
 #define MUST(x) do { if (!(x)) __builtin_trap(); } while (0)
 

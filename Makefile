@@ -1,13 +1,13 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-# pqhttpd and pqphphttpd (servers) and pqget (client) - require OpenSSL >= 3.5, Linux.
+# PQChttpd and PQCphphttpd (servers) and PQCurl (client) - require OpenSSL >= 3.5, Linux.
 #
 #   make                                # use the system OpenSSL via pkg-config
 #   make OPENSSL=/opt/openssl-3.5       # use an OpenSSL installed under a prefix
 #   make asan                           # ASan + UBSan builds (*-asan)
 #   make test test-client               # end-to-end tests (python3)
-#   make test-php                       # pqphphttpd tests (python3 and php-cgi)
-#   make test-proxy                     # pqproxy tests (python3)
+#   make test-php                       # PQCphphttpd tests (python3 and php-cgi)
+#   make test-proxy                     # PQCproxy tests (python3)
 #   make test-interop INTEROP=...       # handshakes with other TLS stacks
 
 CC      ?= cc
@@ -37,27 +37,27 @@ CFLAGS  ?= -O2 -g
 ALL_CFLAGS  = $(WARN) $(HARDEN) $(SSL_CFLAGS) $(CFLAGS)
 ALL_LDFLAGS = $(LDHARD) $(LDFLAGS)
 
-all: pqhttpd pqphphttpd pqget
+all: PQChttpd PQCphphttpd PQCurl
 
-pqhttpd: pqhttpd.c
+PQChttpd: PQChttpd.c
 	$(CC) $(ALL_CFLAGS) -o $@ $< $(ALL_LDFLAGS) $(SSL_LIBS)
 
-pqphphttpd: pqphphttpd.c
+PQCphphttpd: PQCphphttpd.c
 	$(CC) $(ALL_CFLAGS) -o $@ $< $(ALL_LDFLAGS) $(SSL_LIBS)
 
-pqget: pqget.c
+PQCurl: PQCurl.c
 	$(CC) $(ALL_CFLAGS) -o $@ $< $(ALL_LDFLAGS) $(SSL_LIBS)
 
 # Test helper: CNSA 2.0 TLS server that sends canned (malformed) responses.
 mock_server: tests/mock_server.c
 	$(CC) -std=c11 -Wall -Wextra -O1 -g $(SSL_CFLAGS) -o $@ $< $(SSL_LIBS)
 
-asan: pqhttpd-asan pqphphttpd-asan pqget-asan mock_server-asan
-pqhttpd-asan: pqhttpd.c
+asan: PQChttpd-asan PQCphphttpd-asan PQCurl-asan mock_server-asan
+PQChttpd-asan: PQChttpd.c
 	$(CC) $(WARN) $(SSL_CFLAGS) $(SANITIZE) -o $@ $< $(SSL_LIBS)
-pqphphttpd-asan: pqphphttpd.c
+PQCphphttpd-asan: PQCphphttpd.c
 	$(CC) $(WARN) $(SSL_CFLAGS) $(SANITIZE) -o $@ $< $(SSL_LIBS)
-pqget-asan: pqget.c
+PQCurl-asan: PQCurl.c
 	$(CC) $(WARN) $(SSL_CFLAGS) $(SANITIZE) -o $@ $< $(SSL_LIBS)
 mock_server-asan: tests/mock_server.c
 	$(CC) -std=c11 $(SSL_CFLAGS) $(SANITIZE) -o $@ $< $(SSL_LIBS)
@@ -67,61 +67,61 @@ OPENSSL_BIN ?= $(if $(OPENSSL),$(OPENSSL)/bin/openssl,openssl)
 TEST_ENV    := $(if $(OPENSSL),LD_LIBRARY_PATH=$(SSL_LIBDIR),)
 ASAN_ENV    := ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 
-test: pqhttpd
-	$(TEST_ENV) python3 tests/run_tests.py --server ./pqhttpd --openssl $(OPENSSL_BIN)
-test-client: pqget pqhttpd mock_server
-	$(TEST_ENV) python3 tests/run_client_tests.py --client ./pqget --server ./pqhttpd \
+test: PQChttpd
+	$(TEST_ENV) python3 tests/run_tests.py --server ./PQChttpd --openssl $(OPENSSL_BIN)
+test-client: PQCurl PQChttpd mock_server
+	$(TEST_ENV) python3 tests/run_client_tests.py --client ./PQCurl --server ./PQChttpd \
 	    --mock ./mock_server --openssl $(OPENSSL_BIN)
-test-asan: pqhttpd-asan pqget-asan mock_server-asan
-	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_tests.py --server ./pqhttpd-asan \
+test-asan: PQChttpd-asan PQCurl-asan mock_server-asan
+	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_tests.py --server ./PQChttpd-asan \
 	    --openssl $(OPENSSL_BIN) --quick
-	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_client_tests.py --client ./pqget-asan \
-	    --server ./pqhttpd-asan --mock ./mock_server-asan --openssl $(OPENSSL_BIN)
+	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_client_tests.py --client ./PQCurl-asan \
+	    --server ./PQChttpd-asan --mock ./mock_server-asan --openssl $(OPENSSL_BIN)
 
-# pqphphttpd: what it adds to pqhttpd, then pqhttpd's own suite against it.
+# PQCphphttpd: what it adds to PQChttpd, then PQChttpd's own suite against it.
 PHP_CGI ?= /usr/bin/php-cgi
-test-php: pqphphttpd pqget
-	$(TEST_ENV) python3 tests/run_php_tests.py --server ./pqphphttpd --client ./pqget \
+test-php: PQCphphttpd PQCurl
+	$(TEST_ENV) python3 tests/run_php_tests.py --server ./PQCphphttpd --client ./PQCurl \
 	    --php $(PHP_CGI) --openssl $(OPENSSL_BIN)
-	$(TEST_ENV) python3 tests/run_php_tests.py --server ./pqphphttpd --common \
+	$(TEST_ENV) python3 tests/run_php_tests.py --server ./PQCphphttpd --common \
 	    --php $(PHP_CGI) --openssl $(OPENSSL_BIN)
-test-php-asan: pqphphttpd-asan pqget-asan
-	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_php_tests.py --server ./pqphphttpd-asan \
-	    --client ./pqget-asan --php $(PHP_CGI) --openssl $(OPENSSL_BIN)
-	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_php_tests.py --server ./pqphphttpd-asan --common \
+test-php-asan: PQCphphttpd-asan PQCurl-asan
+	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_php_tests.py --server ./PQCphphttpd-asan \
+	    --client ./PQCurl-asan --php $(PHP_CGI) --openssl $(OPENSSL_BIN)
+	$(TEST_ENV) $(ASAN_ENV) python3 tests/run_php_tests.py --server ./PQCphphttpd-asan --common \
 	    --quick --php $(PHP_CGI) --openssl $(OPENSSL_BIN)
 
-# pqproxy (the explaining TLS relay): parser unit tests, then end-to-end
-# against pqhttpd/pqget.  Decryption checks need OpenSSL built with
+# PQCproxy (the explaining TLS relay): parser unit tests, then end-to-end
+# against PQChttpd/PQCurl.  Decryption checks need OpenSSL built with
 # enable-sslkeylog; browser/video checks need Playwright and ffmpeg.
-test-proxy: pqget pqhttpd
-	python3 pqproxy/tests/test_unit.py
-	$(TEST_ENV) python3 pqproxy/tests/run_proxy_tests.py --client ./pqget --server ./pqhttpd \
+test-proxy: PQCurl PQChttpd
+	python3 PQCproxy/tests/test_unit.py
+	$(TEST_ENV) python3 PQCproxy/tests/run_proxy_tests.py --client ./PQCurl --server ./PQChttpd \
 	    --openssl $(OPENSSL_BIN)
 
 # Handshakes with other TLS stacks. Name the peers in INTEROP, for example
 #   make test-interop INTEROP='--go go --boringssl /path/to/bssl'
 # (tests/run_interop_tests.py --help lists them).
 INTEROP ?= --go go
-test-interop: pqhttpd pqget
-	$(TEST_ENV) python3 tests/run_interop_tests.py --client ./pqget --server ./pqhttpd \
+test-interop: PQChttpd PQCurl
+	$(TEST_ENV) python3 tests/run_interop_tests.py --client ./PQCurl --server ./PQChttpd \
 	    --openssl $(OPENSSL_BIN) $(INTEROP)
 
 # libFuzzer harnesses (need clang with compiler-rt).
 fuzz: fuzz_parser fuzz_client fuzz_php
-fuzz_parser: tests/fuzz_parser.c pqhttpd.c
+fuzz_parser: tests/fuzz_parser.c PQChttpd.c
 	clang -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-	    -DPQHTTPD_NO_MAIN $(SSL_CFLAGS) -o $@ tests/fuzz_parser.c $(SSL_LIBS)
-fuzz_client: tests/fuzz_client.c pqget.c
+	    -DPQCHTTPD_NO_MAIN $(SSL_CFLAGS) -o $@ tests/fuzz_parser.c $(SSL_LIBS)
+fuzz_client: tests/fuzz_client.c PQCurl.c
 	clang -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-	    -DPQGET_NO_MAIN $(SSL_CFLAGS) -o $@ tests/fuzz_client.c $(SSL_LIBS)
+	    -DPQCURL_NO_MAIN $(SSL_CFLAGS) -o $@ tests/fuzz_client.c $(SSL_LIBS)
 
-fuzz_php: tests/fuzz_php.c pqphphttpd.c
+fuzz_php: tests/fuzz_php.c PQCphphttpd.c
 	clang -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-	    -DPQPHPHTTPD_NO_MAIN $(SSL_CFLAGS) -o $@ tests/fuzz_php.c $(SSL_LIBS)
+	    -DPQCPHPHTTPD_NO_MAIN $(SSL_CFLAGS) -o $@ tests/fuzz_php.c $(SSL_LIBS)
 
 clean:
-	rm -f pqhttpd pqphphttpd pqget mock_server pqhttpd-asan pqphphttpd-asan \
-	    pqget-asan mock_server-asan fuzz_parser fuzz_client fuzz_php
+	rm -f PQChttpd PQCphphttpd PQCurl mock_server PQChttpd-asan PQCphphttpd-asan \
+	    PQCurl-asan mock_server-asan fuzz_parser fuzz_client fuzz_php
 
 .PHONY: all asan test test-client test-php test-php-asan test-asan test-proxy test-interop fuzz clean

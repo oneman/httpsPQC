@@ -1,7 +1,7 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 [package]
-name = "pq-interop-peer"
+name = "PQC-interop-peer"
 version = "0.0.0"
 edition = "2021"
 license = "Apache-2.0"

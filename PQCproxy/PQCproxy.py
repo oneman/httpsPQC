@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-"""pqproxy: a TCP relay that explains every TLS record between a client and
-pqhttpd, live, as an animated diagram in your browser.
+"""PQCproxy: a TCP relay that explains every TLS record between a client and
+PQChttpd, live, as an animated diagram in your browser.
 
-    pqproxy.py -l 9443 -u 127.0.0.1:8443            # relay :9443 -> pqhttpd
-    pqget -C ca.pem https://localhost:9443/         # use the proxy's port
+    PQCproxy.py -l 9443 -u 127.0.0.1:8443            # relay :9443 -> PQChttpd
+    PQCurl -C ca.pem https://localhost:9443/         # use the proxy's port
     open http://127.0.0.1:8080/                     # watch
 
 It is a plain TCP relay: TLS stays end to end between the client and the
@@ -149,7 +149,7 @@ class Relay:
         if args.keylog:
             import tlsdecrypt
             if not tlsdecrypt.HAVE_AEAD:
-                raise SystemExit("pqproxy: --keylog needs the Python 'cryptography' package "
+                raise SystemExit("PQCproxy: --keylog needs the Python 'cryptography' package "
                                  "(pip install cryptography)")
             self.keylog = tlsdecrypt.KeyLog(args.keylog)
             self.tlsdecrypt = tlsdecrypt
@@ -311,7 +311,7 @@ class UIServer:
     def set_port(self, port):
         names = {"localhost", "127.0.0.1", "[::1]", self.bind[0],
                  "[%s]" % self.bind[0] if ":" in self.bind[0] else self.bind[0]}
-        extra = os.environ.get("PQPROXY_UI_HOSTS", "")
+        extra = os.environ.get("PQCPROXY_UI_HOSTS", "")
         names |= {h for h in extra.split(",") if h}
         self.allowed_hosts = {"%s:%d" % (n, port) for n in names} | names
 
@@ -335,7 +335,7 @@ class UIServer:
         # DNS-rebinding guard: only answer to the names we're bound to
         if hdrs.get("host", "") not in self.allowed_hosts:
             return await self.respond(writer, 403, "text/plain",
-                                      b"pqproxy UI: unexpected Host header\n")
+                                      b"PQCproxy UI: unexpected Host header\n")
         if method not in ("GET", "HEAD"):
             return await self.respond(writer, 405, "text/plain", b"method not allowed\n")
         path = target.split("?", 1)[0]
@@ -345,7 +345,7 @@ class UIServer:
             body = "".join(json.dumps(e, separators=(",", ":")) + "\n"
                            for e in self.hub.history).encode()
             return await self.respond(writer, 200, "application/x-ndjson", body,
-                                      extra="Content-Disposition: attachment; filename=\"pqproxy-trace.jsonl\"\r\n",
+                                      extra="Content-Disposition: attachment; filename=\"PQCproxy-trace.jsonl\"\r\n",
                                       head_only=method == "HEAD")
         if path in STATIC:
             fn, ctype = STATIC[path]
@@ -424,7 +424,7 @@ def main(argv=None):
                     help="with --keylog, how long to wait for a record's keys to appear in the "
                          "key log before explaining it without decryption (default 3)")
     ap.add_argument("--trace", metavar="FILE",
-                    help="append every event as a JSON line to FILE (input for pqvideo.py)")
+                    help="append every event as a JSON line to FILE (input for PQCvideo.py)")
     ap.add_argument("--replay", metavar="FILE",
                     help="don't relay; serve the web page for a saved trace file")
     ap.add_argument("-n", "--max-conns", type=int, default=64,
@@ -462,7 +462,7 @@ async def run(args):
         srv = await asyncio.start_server(relay.handle, args.listen[0], args.listen[1],
                                          reuse_address=True)
         servers.append(srv)
-        print("pqproxy: relaying %s:%d -> %s:%d%s" % (
+        print("PQCproxy: relaying %s:%d -> %s:%d%s" % (
             args.listen[0], args.listen[1], args.upstream[0], args.upstream[1],
             " (decrypting with key log %s)" % args.keylog if args.keylog else ""),
             file=sys.stderr, flush=True)
@@ -474,7 +474,7 @@ async def run(args):
         ui.set_port(port)
         servers.append(usrv)
         host = args.ui[0] if ":" not in args.ui[0] else "[%s]" % args.ui[0]
-        print("pqproxy: open http://%s:%d/ to watch" % (host, port), file=sys.stderr, flush=True)
+        print("PQCproxy: open http://%s:%d/ to watch" % (host, port), file=sys.stderr, flush=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):

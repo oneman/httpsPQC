@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-# Create a test PKI for pqhttpd, everything ML-DSA-87 (CNSA 2.0):
+# Create a test PKI for PQChttpd, everything ML-DSA-87 (CNSA 2.0):
 #   ca.pem / ca.key       self-signed test CA (give ca.pem to clients)
 #   cert.pem / key.pem    server certificate signed by the CA, and its key
 # Keys are written seed-only (RFC 9881). OpenSSL's default, seed plus expanded
@@ -64,7 +64,7 @@ genkey() {
 }
 
 genkey ca.key
-"$OPENSSL" req -new -key ca.key -subj "/CN=pqhttpd test CA" -out "$tmp/ca.csr"
+"$OPENSSL" req -new -key ca.key -subj "/CN=PQChttpd test CA" -out "$tmp/ca.csr"
 "$OPENSSL" x509 -req -in "$tmp/ca.csr" -key ca.key -days "$DAYS" \
     -extfile "$tmp/ca.ext" -out ca.pem 2>/dev/null
 
