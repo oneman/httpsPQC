@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_tests as rt
 from run_tests import CNSA, check, hdr, status
 
-SERVER_HEADER = ("PQCphphttpd/1.0 (Copyright 2027 Richards American Defense Company, "
+SERVER_HEADER = ("PQCphphttpd/1.27 (Copyright 2027 Richards American Defense Company, "
                  "CAGE Code 9MY38)")
 H = b"Host: localhost\r\n"
 CL = b"Connection: close\r\n"
@@ -236,7 +236,7 @@ def env_tests(c):
             "PHP_SELF": "/server.php", "REQUEST_METHOD": "GET", "SERVER_PROTOCOL": "HTTP/1.1", "HTTPS": "on",
             "GATEWAY_INTERFACE": "CGI/1.1", "SERVER_NAME": "localhost", "SERVER_PORT": str(c.port),
             "REMOTE_ADDR": "127.0.0.1", "SERVER_ADDR": "127.0.0.1", "HTTP_X_TEST": "one, two",
-            "HTTP_COOKIE": "a=1; b=2", "HTTP_ACCEPT": "", "SERVER_SOFTWARE": "PQCphphttpd/1.0"}
+            "HTTP_COOKIE": "a=1; b=2", "HTTP_ACCEPT": "", "SERVER_SOFTWARE": "PQCphphttpd/1.27"}
     check("env: CGI variables", all(e.get(k) == v for k, v in want.items()),
           repr({k: e.get(k) for k in want if e.get(k) != want[k]}))
     check("env: no HTTP_PROXY (httpoxy), no names with punctuation, no lengths",

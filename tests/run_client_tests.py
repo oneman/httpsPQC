@@ -694,7 +694,7 @@ def mock_tests(good):
     check("mock: request line, Host, User-Agent, custom headers, no fragment",
           rc == 0 and b"\nGET /a%20b/caf%C3%A9?x=1 HTTP/1.1\r\n" in log
           and any(l.startswith(b"Host: localhost:") for l in m)
-          and b"User-Agent: PQCurl/1.0" in m and b"X-Test: 1" in m and b'If-None-Match: "v1"' in m
+          and b"User-Agent: PQCurl/1.27" in m and b"X-Test: 1" in m and b'If-None-Match: "v1"' in m
           and b"frag" not in log, log)
 
     rc, out, err, log = run([OK + b"Content-Length: 2\r\n\r\nok"], urls=("/x/./y/../z/.?q=/../",))

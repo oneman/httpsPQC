@@ -66,7 +66,7 @@
 /* Policy and limits                                                         */
 /* ------------------------------------------------------------------------ */
 
-#define CLIENT_NAME         "PQCurl/1.0"
+#define CLIENT_NAME         "PQCurl/1.27"
 
 #define CNSA_CIPHERSUITE    "TLS_AES_256_GCM_SHA384"
 #define CNSA_GROUP          "MLKEM1024"

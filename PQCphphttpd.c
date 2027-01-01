@@ -83,7 +83,7 @@
 /* ------------------------------------------------------------------------ */
 
 #define SERVER_NAME         "PQCphphttpd"
-#define SERVER_VERSION      "1.0"
+#define SERVER_VERSION      "1.27"
 /* Free text in Server must be an RFC 9110 comment, hence the parentheses. */
 #define SERVER_HDR          "Server: " SERVER_NAME "/" SERVER_VERSION \
                             " (Copyright 2027 Richards American Defense Company, " \

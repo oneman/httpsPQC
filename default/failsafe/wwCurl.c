@@ -63,7 +63,7 @@
 /* Policy and limits                                                         */
 /* ------------------------------------------------------------------------ */
 
-#define CLIENT_NAME         "wwCurl/1.0"
+#define CLIENT_NAME         "wwCurl/1.27"
 
 /* Whatever works, strongest first.  "?" skips what this OpenSSL lacks, "*" sends
  * a key share right away. */

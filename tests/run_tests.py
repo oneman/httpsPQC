@@ -29,7 +29,7 @@ ROOT = os.path.dirname(HERE)
 CNSA = ["-groups", "MLKEM1024", "-sigalgs", "mldsa87",
         "-ciphersuites", "TLS_AES_256_GCM_SHA384"]
 
-SERVER_HEADER = ("PQChttpd/1.0 (Copyright 2027 Richards American Defense Company, "
+SERVER_HEADER = ("PQChttpd/1.27 (Copyright 2027 Richards American Defense Company, "
                  "CAGE Code 9MY38)")
 
 results = []
