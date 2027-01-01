@@ -1,4 +1,4 @@
-/* Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+/* Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
  * mock_server - test helper for PQCurl.  A CNSA 2.0 TLS 1.3 server (same

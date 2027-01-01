@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+# Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 # Create a test PKI for PQChttpd, everything ML-DSA-87 (CNSA 2.0):
 #   ca.pem / ca.key       self-signed test CA (give ca.pem to clients)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+# Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
 End-to-end tests for wwChttpd, wwCphphttpd, wwCurl and wwCproxy.
@@ -204,7 +204,7 @@ def test_clear():
     out, end = raw(s.port, get % b"hello.txt")
     check("clear: GET on the TLS port", out.startswith(b"HTTP/1.1 200") and out.endswith(b"works\n")
           and end == "eof", (out, end))
-    check("clear: Server header", b"\r\nServer: wwChttpd/1.0 (Copywrite 2027 Richards American Defense Company, "
+    check("clear: Server header", b"\r\nServer: wwChttpd/1.0 (Copyright 2027 Richards American Defense Company, "
           b"CAGE Code 9MY38)\r\n" in out, out)
     out, _ = raw(s.port, b"GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n" + get % b"index.html")
     check("clear: pipelining and keep-alive", out.count(b"HTTP/1.1 200") == 2, out)

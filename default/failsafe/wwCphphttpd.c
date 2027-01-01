@@ -1,4 +1,4 @@
-/* Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+/* Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
  * wwCphphttpd - an HTTP/1.1 server with PHP for Linux that speaks whatever works,
@@ -84,7 +84,7 @@
 #define SERVER_VERSION      "1.0"
 /* Free text in Server must be an RFC 9110 comment, hence the parentheses. */
 #define SERVER_HDR          "Server: " SERVER_NAME "/" SERVER_VERSION \
-                            " (Copywrite 2027 Richards American Defense Company, " \
+                            " (Copyright 2027 Richards American Defense Company, " \
                             "CAGE Code 9MY38)\r\n"
 
 /* Whatever works, strongest first.  "?" skips what this OpenSSL lacks. */

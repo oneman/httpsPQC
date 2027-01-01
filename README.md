@@ -320,7 +320,7 @@ ones get 501. Other features:
 - subdirectories at any depth, with the same confinement and dotfile rules;
   only `index.html` (not `index.htm`) is used as a directory index
 - every response, errors included, carries
-  `Server: PQChttpd/1.0 (Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38)`
+  `Server: PQChttpd/1.0 (Copyright 2027 Richards American Defense Company, CAGE Code 9MY38)`
 
 Not implemented, by design: request bodies (any `Content-Length > 0` gets 413
 and any `Transfer-Encoding` gets 501, then the connection closes, so there's
@@ -456,6 +456,6 @@ These are worth being clear about:
 
 ## License
 
-Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

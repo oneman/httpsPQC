@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+# Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for PQCproxy's parser and decryptor (no network, no OpenSSL).
 

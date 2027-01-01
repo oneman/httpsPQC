@@ -1,4 +1,4 @@
-// Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+// Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 // SPDX-License-Identifier: Apache-2.0
 // PQCproxy web UI: animated sequence diagram + explanation card.
 //

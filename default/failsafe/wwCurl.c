@@ -1,4 +1,4 @@
-/* Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+/* Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
  * wwCurl - HTTP/1.1 client for Linux that speaks whatever works, clear or

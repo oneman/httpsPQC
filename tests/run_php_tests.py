@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+# Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
 End-to-end tests for what PQCphphttpd adds to PQChttpd: running PHP.
@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_tests as rt
 from run_tests import CNSA, check, hdr, status
 
-SERVER_HEADER = ("PQCphphttpd/1.0 (Copywrite 2027 Richards American Defense Company, "
+SERVER_HEADER = ("PQCphphttpd/1.0 (Copyright 2027 Richards American Defense Company, "
                  "CAGE Code 9MY38)")
 H = b"Host: localhost\r\n"
 CL = b"Connection: close\r\n"

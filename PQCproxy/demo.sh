@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+# Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 # Capture one real PQCurl -> PQChttpd connection through PQCproxy, decrypted with
 # a key log, and (optionally) render it as a video.

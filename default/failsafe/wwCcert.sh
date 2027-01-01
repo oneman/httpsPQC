@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+# Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 # Create a classical test PKI for wwChttpd, which any TLS client can verify:
 #   ca.pem / ca.key              self-signed RSA-3072 test CA (give ca.pem to clients)

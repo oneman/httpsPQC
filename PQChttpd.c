@@ -1,4 +1,4 @@
-/* Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
+/* Copyright 2027 Richards American Defense Company, CAGE Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
  * PQChttpd - static-file HTTP/1.1 server for Linux, TLS 1.3 restricted to the
@@ -76,7 +76,7 @@
 #define SERVER_VERSION      "1.0"
 /* Free text in Server must be an RFC 9110 comment, hence the parentheses. */
 #define SERVER_HDR          "Server: " SERVER_NAME "/" SERVER_VERSION \
-                            " (Copywrite 2027 Richards American Defense Company, " \
+                            " (Copyright 2027 Richards American Defense Company, " \
                             "CAGE Code 9MY38)\r\n"
 
 #define CNSA_CIPHERSUITE    "TLS_AES_256_GCM_SHA384"
