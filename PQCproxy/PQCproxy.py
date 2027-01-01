@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """PQCproxy: a TCP relay that explains every TLS record between a client and
 PQChttpd, live, as an animated diagram in your browser.

@@ -1,4 +1,4 @@
-# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """TLS 1.3 record decryption from an SSLKEYLOGFILE (optional PQCproxy feature).
 

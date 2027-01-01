@@ -1,4 +1,4 @@
-/* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+/* Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
  * PQCurl - HTTP/1.1 client for Linux over TLS 1.3 restricted to the NSA

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
+# Copywrite 2027 Richards American Defense Company, CAGE Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
 End-to-end tests for PQChttpd.
@@ -29,8 +29,8 @@ ROOT = os.path.dirname(HERE)
 CNSA = ["-groups", "MLKEM1024", "-sigalgs", "mldsa87",
         "-ciphersuites", "TLS_AES_256_GCM_SHA384"]
 
-SERVER_HEADER = ("PQChttpd/1.0 (Copyright 2026 Richards American Defense Company, "
-                 "Commercial and Government Entity (CAGE) Code 9MY38)")
+SERVER_HEADER = ("PQChttpd/1.0 (Copywrite 2027 Richards American Defense Company, "
+                 "CAGE Code 9MY38)")
 
 results = []
 responses = []      # (status, Server field values) of every response parsed
