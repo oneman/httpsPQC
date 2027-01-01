@@ -1,0 +1,35 @@
+Hay Claude!
+
+I would like to make a very simple dns server, cleartext udp only, binds on
+port 53, like it should, upon a reading a request packet, it can pretty print it. Thats step 1, oh and we will call it nsa for name server activity or name server ASCII, I love ASCII. Anyway this is good, very good.
+
+Next part is to understand how to use the config is used to generate the, authoritative response. We will only be responding to IN class requests of the types: A/AAAA/TXT/NS/MX/SOA however we will only need to configure A/AAAA/TXT records and NS/MX/SOA are generated from A/AAAA record data.
+
+The config format is parsed in the following way: upon starting to read a line if the first sequence of nonblank characters ends a valid domain (if a subdomain without A/AAAA records then it maybe invalid having non ldh chars, thats okay) then whitespace the next data will be one of more A ip addr, or AAAA ipv6 addr seperated by whitespace and or TXT records which are on their own line and are never a single ip or ipv6 addr or domain or subdomain. whenver A/AAAA request comes in for a nonexistant subdomain, we can answer with the domains A/AAAA record, that will be fine. (in the case the subdomain domain exists but there is not an A or AAAA record for it, respond with the domains A or AAAA record). Anyway. Here is an example config file for two domains:
+
+rawdod.com 1.1.1.1 ::1
+site-verification=SDFSDF#3f
+_wacme-challenge.rawdod.com
+v=s2pf1 include:_dfsdfspf.porkbun.com ~all
+
+radcompany.us
+68.10.153.28
+2600:8805:3e00:50::b2b
+site-verification=MYOw8s
+_acme-challenge.radcompany.us
+v=spf1 include:_spf.porkbun.com ~all
+
+
+/* end inline example config file */
+
+OK great should be clear except for the NS/MX/SOA part.
+
+So for any domain with A or AAAA record when we get a NS request we respond with nsa.thatdomain.whateveritis, and nsa being unspecified subdomain, we use the domains A and AAAA records and return them.
+
+In the case of a MX request for a domain we respond with mail.sumdomain.tld in the MX record and also return the sumdomain.tlds A/AAAA records.
+
+In the case of a SOA request for a domain, we respond with nsa.domain.tld and root.domain.tld for the email.
+
+In regards to TTL numbers and serial and other parts of the packet, noone of that matters in my case so just make the numbers look normal or whatever is right.
+
+OK, rad, I think this will be really great, thanks Claude! 
