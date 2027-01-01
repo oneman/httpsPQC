@@ -1,8 +1,8 @@
 /* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
- * mock_server - test helper for pqget.  A CNSA 2.0 TLS 1.3 server (same
- * policy as pqhttpd) that answers each request with canned bytes, so the
+ * mock_server - test helper for PQCurl.  A CNSA 2.0 TLS 1.3 server (same
+ * policy as PQChttpd) that answers each request with canned bytes, so the
  * client can be fed malformed, truncated or unusual responses.
  *
  *   mock_server -c CERT -k KEY -p PORT -r FILE [-r FILE...] [options]

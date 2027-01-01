@@ -1,12 +1,8 @@
 /* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
- * pqphphttpd - the post quantum personal home page hypertext transport
- *              protocol server.
- *
- * pqhttpd with PHP: an HTTP/1.1 server for Linux, TLS 1.3 restricted to the
- * NSA CNSA 2.0 suite (post-quantum), that serves static files and runs .php
- * files with php-cgi (CGI/1.1, RFC 3875), one process per request.
+ * PQChttpd - static-file HTTP/1.1 server for Linux, TLS 1.3 restricted to the
+ *            NSA CNSA 2.0 suite (post-quantum).
  *
  *   protocol         TLS 1.3 only
  *   cipher suite     TLS_AES_256_GCM_SHA384 only   (AES-256-GCM, HKDF-SHA-384)
@@ -22,10 +18,7 @@
  * openat2(2) + RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS, so neither "..",
  * absolute symlinks nor relative symlinks can escape the served directory.
  *
- * Everything up to "PHP" below is pqhttpd.c with small changes: request bodies
- * are accepted for scripts, and names that would leak PHP source are refused.
- *
- * Requires: Linux >= 5.6, OpenSSL >= 3.5, php-cgi.  See README.md.
+ * Requires: Linux >= 5.6, OpenSSL >= 3.5.  See README.md.
  */
 #define _GNU_SOURCE
 
@@ -43,14 +36,11 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -82,7 +72,7 @@
 /* Policy and limits                                                         */
 /* ------------------------------------------------------------------------ */
 
-#define SERVER_NAME         "pqphphttpd"
+#define SERVER_NAME         "PQChttpd"
 #define SERVER_VERSION      "1.0"
 /* Free text in Server must be an RFC 9110 comment, hence the parentheses. */
 #define SERVER_HDR          "Server: " SERVER_NAME "/" SERVER_VERSION \
@@ -107,13 +97,7 @@
 #define DEFAULT_PORT        "8443"
 #define DEFAULT_MAX_CHILD   64
 
-#define PHP_IDLE_SECS       60      /* default -t: script silence before we kill it */
-#define BODY_SECS           300     /* hard cap to receive one request body    */
-#define BODY_MB             8       /* default -m; PHP's own post_max_size default */
-#define CGI_HEAD_MAX        65536   /* header section of a script's response   */
-
 #define ALLOW_HDR           "Allow: GET, HEAD, OPTIONS\r\n"
-#define ALLOW_PHP_HDR       "Allow: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS\r\n"
 
 /* ------------------------------------------------------------------------ */
 /* Global state                                                              */
@@ -125,22 +109,17 @@ static struct {
     const char *bind;
     const char *port;
     const char *user;
-    const char *php;
     long max_children;
-    long php_idle;              /* seconds */
-    long body_mb;
     bool listing;
     bool allow_dot;
     bool fips;
-} g_cfg = { NULL, NULL, NULL, DEFAULT_PORT, NULL, NULL, DEFAULT_MAX_CHILD,
-            PHP_IDLE_SECS, BODY_MB, false, false, false };
+} g_cfg = { NULL, NULL, NULL, DEFAULT_PORT, NULL, DEFAULT_MAX_CHILD,
+            false, false, false };
 
 static int g_rootfd = -1;                  /* O_PATH handle on the CWD      */
-static char g_docroot[PATH_MAX];           /* its absolute path             */
 static volatile sig_atomic_t g_stop = 0;
 
-/* M_SCRIPT: POST, PUT, PATCH, DELETE.  Only scripts take those. */
-enum method { M_GET, M_HEAD, M_OPTIONS, M_SCRIPT, M_KNOWN_OTHER, M_UNKNOWN };
+enum method { M_GET, M_HEAD, M_OPTIONS, M_KNOWN_OTHER, M_UNKNOWN };
 
 struct request {
     const char *method;
@@ -150,9 +129,6 @@ struct request {
     size_t target_len;
     int minor;                  /* HTTP/1.minor; 1.x with x > 1 is 1   */
     int host_count;
-    const char *host;
-    size_t host_len;
-    bool expect_continue;
     bool conn_close;
     bool conn_keep_alive;
     bool has_te;
@@ -180,9 +156,6 @@ struct conn {
     char peer[NI_MAXHOST + NI_MAXSERV + 4];
     int status;                 /* last response status (for the log)     */
     unsigned long long bytes;   /* last response body bytes (for the log) */
-    size_t headlen;             /* request head at the start of in[]      */
-    size_t bodybuf;             /* body bytes after it that were consumed */
-    bool body_done;             /* the request's body has been read       */
     size_t inlen;
     char in[HEAD_MAX];
     size_t outlen;
@@ -413,8 +386,8 @@ static size_t find_head_end(const char *b, size_t n)
 static enum method classify_method(const char *m, size_t n)
 {
     /* Methods are case-sensitive (RFC 9110 section 9.1). */
-    static const char *const script[] = { "POST", "PUT", "PATCH", "DELETE" };
-    static const char *const other[] = { "CONNECT", "TRACE" };
+    static const char *const other[] = { "POST", "PUT", "DELETE", "CONNECT",
+                                         "TRACE", "PATCH" };
     size_t i;
 
     if (n == 3 && memcmp(m, "GET", 3) == 0)
@@ -423,9 +396,6 @@ static enum method classify_method(const char *m, size_t n)
         return M_HEAD;
     if (n == 7 && memcmp(m, "OPTIONS", 7) == 0)
         return M_OPTIONS;
-    for (i = 0; i < sizeof script / sizeof script[0]; i++)
-        if (strlen(script[i]) == n && memcmp(m, script[i], n) == 0)
-            return M_SCRIPT;
     for (i = 0; i < sizeof other / sizeof other[0]; i++)
         if (strlen(other[i]) == n && memcmp(m, other[i], n) == 0)
             return M_KNOWN_OTHER;
@@ -470,9 +440,8 @@ static void parse_connection(const char *v, size_t n, struct request *rq)
 
 /*
  * Parse a complete request head buf[0..len) (ending in an empty line).
- * Returns 0 if the request is well-formed, otherwise the HTTP status to
- * answer with (after which the connection is closed).  A body, if any, is
- * rq->cl bytes long and follows the head.
+ * Returns 0 if the request is well-formed and carries no body, otherwise
+ * the HTTP status to answer with (after which the connection is closed).
  */
 static int parse_request(const char *buf, size_t len, struct request *rq)
 {
@@ -582,8 +551,6 @@ static int parse_request(const char *buf, size_t len, struct request *rq)
 
         if (ieq(l, nlen, "host")) {
             rq->host_count++;
-            rq->host = v;
-            rq->host_len = vlen;
             if (!valid_host(v, vlen))
                 return 400;
         } else if (ieq(l, nlen, "content-length")) {
@@ -603,8 +570,6 @@ static int parse_request(const char *buf, size_t len, struct request *rq)
             rq->has_te = true;
         } else if (ieq(l, nlen, "connection")) {
             parse_connection(v, vlen, rq);
-        } else if (ieq(l, nlen, "expect")) {
-            rq->expect_continue = ieq(v, vlen, "100-continue");
         } else if (ieq(l, nlen, "if-modified-since")) {
             time_t t;
             if (parse_http_date(v, vlen, &t)) {
@@ -620,12 +585,13 @@ static int parse_request(const char *buf, size_t len, struct request *rq)
     if (!ended || pos != len)
         return 400;
 
-    /* Message framing (RFC 9112 section 6).  Bodies need a Content-Length;
-     * chunked requests are refused, and a request with both never gets here. */
+    /* Message framing (RFC 9112 section 6).  This server takes no bodies. */
     if (rq->cl_invalid)
         return 400;
     if (rq->has_te)
         return 501;
+    if (rq->cl > 0)
+        return 413;
     /* RFC 9112 section 3.2 */
     if (rq->host_count > 1)
         return 400;
@@ -872,7 +838,6 @@ static const char *reason(int status)
     case 204: return "No Content";
     case 301: return "Moved Permanently";
     case 304: return "Not Modified";
-    case 308: return "Permanent Redirect";
     case 400: return "Bad Request";
     case 403: return "Forbidden";
     case 404: return "Not Found";
@@ -882,8 +847,6 @@ static const char *reason(int status)
     case 414: return "URI Too Long";
     case 431: return "Request Header Fields Too Large";
     case 501: return "Not Implemented";
-    case 502: return "Bad Gateway";
-    case 504: return "Gateway Timeout";
     case 505: return "HTTP Version Not Supported";
     default:  return "Internal Server Error";
     }
@@ -1029,8 +992,7 @@ static bool send_redirect(struct conn *c, const struct request *rq,
     hdr[n++] = '\r';
     hdr[n++] = '\n';
     hdr[n] = '\0';
-    /* 308 keeps the method; clients turn a POST that gets 301 into a GET. */
-    return send_simple(c, rq, rq->m == M_SCRIPT ? 308 : 301, hdr, keep);
+    return send_simple(c, rq, 301, hdr, keep);
 }
 
 static bool not_modified(const struct request *rq, time_t lastmod)
@@ -1298,964 +1260,13 @@ static bool send_listing(struct conn *c, const struct request *rq, const char *r
 }
 
 /* ------------------------------------------------------------------------ */
-/* PHP                                                                       */
-/* ------------------------------------------------------------------------ */
-
-enum php_kind { PHP_NO, PHP_RUN, PHP_REFUSE };
-
-/* What to do with a file of this name.  PHP_REFUSE is for names that hold PHP
- * source but that we don't run: sending those would publish the source. */
-static enum php_kind php_kind(const char *path)
-{
-    static const char *const source[] = { "phtml", "phar", "phps", "pht", "inc", "php3",
-                                          "php4", "php5", "php7", "php8" };
-    const char *slash = strrchr(path, '/');
-    const char *base = slash ? slash + 1 : path;
-    const char *dot = strrchr(base, '.');
-    size_t i;
-
-    if (dot == NULL)
-        return PHP_NO;
-    if (strcasecmp(dot, ".php") == 0)
-        return PHP_RUN;
-    for (i = 0; i < sizeof source / sizeof source[0]; i++)
-        if (strcasecmp(dot + 1, source[i]) == 0)
-            return PHP_REFUSE;
-    /* Editor and backup copies: x.php~, x.php.bak, x.php.orig ...  A name with
-     * a known type, such as x.php.txt, is taken to be meant for reading. */
-    if (strcasestr(base, ".php") != NULL &&
-        strcmp(mime_type(path), "application/octet-stream") == 0)
-        return PHP_REFUSE;
-    return PHP_NO;
-}
-
-/* The absolute path of rel with symlinks resolved, as confined by openat2.
- * PHP opens the script by this name, so no link is followed a second time. */
-static int script_path(const char *rel, const struct stat *expect, char *out, size_t outsz)
-{
-    char link[64];
-    struct stat st;
-    ssize_t n;
-    int fd = openat2_beneath(rel, O_PATH | O_CLOEXEC);
-
-    if (fd < 0)
-        return errno_status(errno);
-    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-    n = readlink(link, out, outsz);
-    close(fd);
-    if (n <= 0 || (size_t)n >= outsz) {
-        logmsg("cannot resolve a path through /proc: %s", n < 0 ? strerror(errno) : "too long");
-        return 500;
-    }
-    out[n] = '\0';
-    /* Not true if the file was replaced, moved or deleted meanwhile. */
-    if (lstat(out, &st) < 0)
-        return errno_status(errno);
-    if (st.st_dev != expect->st_dev || st.st_ino != expect->st_ino)
-        return 404;
-    return 0;
-}
-
-/* The environment of a CGI process: "NAME=value" strings. */
-struct cgi_env {
-    char buf[96 * 1024];
-    size_t len;
-    char *v[MAX_FIELDS + 40];
-    size_t n;
-    bool full;
-};
-
-static void env_open(struct cgi_env *e, const char *name)
-{
-    size_t l = strlen(name);
-
-    if (e->n + 1 >= sizeof e->v / sizeof e->v[0] || l + 2 > sizeof e->buf - e->len) {
-        e->full = true;
-        return;
-    }
-    e->v[e->n++] = e->buf + e->len;
-    memcpy(e->buf + e->len, name, l);
-    e->len += l;
-    e->buf[e->len++] = '=';
-    e->buf[e->len] = '\0';
-}
-
-/* Append to the value of the last variable; e->len stays at its NUL. */
-static void env_more(struct cgi_env *e, const char *s, size_t n)
-{
-    if (e->full || n + 1 > sizeof e->buf - e->len) {
-        e->full = true;
-        return;
-    }
-    memcpy(e->buf + e->len, s, n);
-    e->len += n;
-    e->buf[e->len] = '\0';
-}
-
-static void env_addn(struct cgi_env *e, const char *name, const char *s, size_t n)
-{
-    env_open(e, name);
-    env_more(e, s, n);
-    if (e->len + 1 < sizeof e->buf)
-        e->len++;                           /* step over the NUL */
-    else
-        e->full = true;
-}
-
-static void env_add(struct cgi_env *e, const char *name, const char *s)
-{
-    env_addn(e, name, s, strlen(s));
-}
-
-/* Next field line of a head that parse_request() accepted; false at the end. */
-static bool next_field(const char **pos, const char *end, const char **name, size_t *nlen,
-                       const char **val, size_t *vlen)
-{
-    const char *l = *pos, *eol, *colon;
-
-    if (l >= end || (eol = memchr(l, '\n', (size_t)(end - l))) == NULL)
-        return false;
-    *pos = eol + 1;
-    if (eol > l && eol[-1] == '\r')
-        eol--;
-    if (eol == l || (colon = memchr(l, ':', (size_t)(eol - l))) == NULL)
-        return false;
-    *name = l;
-    *nlen = (size_t)(colon - l);
-    l = colon + 1;
-    while (l < eol && (*l == ' ' || *l == '\t'))
-        l++;
-    while (eol > l && (eol[-1] == ' ' || eol[-1] == '\t'))
-        eol--;
-    *val = l;
-    *vlen = (size_t)(eol - l);
-    return true;
-}
-
-static bool same_name(const char *a, size_t al, const char *b, size_t bl)
-{
-    return al == bl && strncasecmp(a, b, al) == 0;
-}
-
-/* Header fields become HTTP_NAME variables (RFC 3875 section 4.1.18). */
-static void env_fields(struct cgi_env *e, const char *head, size_t len)
-{
-    const char *end = head + len, *pos, *first, *n, *v;
-    size_t nl, vl, i;
-
-    first = memchr(head, '\n', len);        /* skip the request-line */
-    if (first == NULL)
-        return;
-    pos = ++first;
-    while (next_field(&pos, end, &n, &nl, &v, &vl)) {
-        const char *p = first, *n2, *v2;
-        size_t nl2, vl2;
-        char var[256] = "HTTP_";
-        bool usable = nl <= sizeof var - 6, seen = false, cookie = ieq(n, nl, "cookie");
-
-        /* A name with '_' (or other punctuation) could pass for one with '-'
-         * once both are turned into a variable, so it is dropped. "Proxy" would
-         * become HTTP_PROXY, which programs take as configuration (httpoxy). */
-        for (i = 0; usable && i < nl; i++)
-            usable = is_alnum((unsigned char)n[i]) || n[i] == '-';
-        if (!usable || ieq(n, nl, "proxy"))
-            continue;
-        if (ieq(n, nl, "content-length"))   /* set from the parsed value */
-            continue;
-        /* Lines with the same name are one list; build it at the first. */
-        while (!seen && next_field(&p, end, &n2, &nl2, &v2, &vl2) && n2 != n)
-            seen = same_name(n, nl, n2, nl2);
-        if (seen)
-            continue;
-        if (ieq(n, nl, "content-type")) {
-            env_addn(e, "CONTENT_TYPE", v, vl);
-            continue;
-        }
-        for (i = 0; i < nl; i++) {
-            char ch = n[i];
-            var[5 + i] = ch == '-' ? '_' : (ch >= 'a' && ch <= 'z') ? (char)(ch - 'a' + 'A') : ch;
-        }
-        var[5 + nl] = '\0';
-        env_open(e, var);
-        env_more(e, v, vl);
-        p = pos;
-        while (next_field(&p, end, &n2, &nl2, &v2, &vl2)) {
-            if (!same_name(n, nl, n2, nl2))
-                continue;
-            env_more(e, cookie ? "; " : ", ", 2);
-            env_more(e, v2, vl2);
-        }
-        if (e->len + 1 < sizeof e->buf)
-            e->len++;
-        else
-            e->full = true;
-    }
-}
-
-/*
- * php-cgi ignores its command line, and so our -d options, when the query
- * string has no '=' and starts with '-' once decoded (its defence against
- * servers that pass the query as arguments, CVE-2012-1823).  That would let
- * any client turn short tags off and read the source of "<?" pages.
- */
-static bool query_disables_options(const char *q, size_t n)
-{
-    size_t i = 0;
-
-    if (memchr(q, '=', n) != NULL)
-        return false;
-    while (i < n) {
-        int c = (unsigned char)q[i], hi, lo;
-
-        i++;
-        if (c == '+') {
-            c = ' ';
-        } else if (c == '%' && n - i >= 2 && (hi = hexval((unsigned char)q[i])) >= 0 &&
-                   (lo = hexval((unsigned char)q[i + 1])) >= 0) {
-            c = hi * 16 + lo;
-            i += 2;
-        }
-        if (c == 0)
-            return false;
-        if (c > ' ')
-            return c == '-';
-    }
-    return false;
-}
-
-static void env_addr(struct cgi_env *e, const char *addr, const char *port, int fd, bool peer)
-{
-    struct sockaddr_storage ss;
-    socklen_t sl = sizeof ss;
-    char h[NI_MAXHOST], s[NI_MAXSERV];
-    const char *p = h;
-
-    if ((peer ? getpeername(fd, (struct sockaddr *)&ss, &sl)
-              : getsockname(fd, (struct sockaddr *)&ss, &sl)) != 0 ||
-        getnameinfo((struct sockaddr *)&ss, sl, h, sizeof h, s, sizeof s,
-                    NI_NUMERICHOST | NI_NUMERICSERV) != 0)
-        return;
-    if (strncmp(h, "::ffff:", 7) == 0 && strchr(h, '.') != NULL)
-        p = h + 7;                          /* IPv4 on the dual-stack socket */
-    env_add(e, addr, p);
-    env_add(e, port, s);
-}
-
-static bool build_env(struct cgi_env *e, const struct conn *c, const struct request *rq,
-                      const struct target *tg, const char *rel, const char *path)
-{
-    const char *t = rq->target, *tend = rq->target + rq->target_len;
-    const char *q = tg->query_len > 0 ? tg->query + 1 : "";
-    size_t qn = tg->query_len > 0 ? tg->query_len - 1 : 0, hn = rq->host_len, i;
-    char num[32];
-
-    e->len = 0;
-    e->n = 0;
-    e->full = false;
-
-    env_add(e, "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
-    env_add(e, "GATEWAY_INTERFACE", "CGI/1.1");
-    env_add(e, "REDIRECT_STATUS", "200");   /* php-cgi refuses to run without it */
-    env_add(e, "SERVER_SOFTWARE", SERVER_NAME "/" SERVER_VERSION);
-    env_add(e, "SERVER_PROTOCOL", rq->minor >= 1 ? "HTTP/1.1" : "HTTP/1.0");
-    env_addn(e, "REQUEST_METHOD", rq->method, rq->method_len);
-    env_add(e, "REQUEST_SCHEME", "https");
-    env_add(e, "HTTPS", "on");
-    env_add(e, "DOCUMENT_ROOT", g_docroot);
-    env_add(e, "SCRIPT_FILENAME", path);
-    env_open(e, "SCRIPT_NAME");
-    env_more(e, "/", 1);
-    env_more(e, rel, strlen(rel));
-    if (e->len + 1 < sizeof e->buf)
-        e->len++;
-
-    /* REQUEST_URI: the raw path and query, without scheme and authority. */
-    if (*t != '/') {
-        t = memchr(t, ':', rq->target_len);
-        t = t != NULL && tend - t >= 3 ? t + 3 : tend;
-        while (t < tend && *t != '/' && *t != '?')
-            t++;
-    }
-    env_open(e, "REQUEST_URI");
-    if (t == tend || *t != '/')
-        env_more(e, "/", 1);
-    env_more(e, t, (size_t)(tend - t));
-    if (e->len + 1 < sizeof e->buf)
-        e->len++;
-
-    /* An empty first parameter changes nothing in $_GET. */
-    env_open(e, "QUERY_STRING");
-    if (query_disables_options(q, qn))
-        env_more(e, "&", 1);
-    env_more(e, q, qn);
-    if (e->len + 1 < sizeof e->buf)
-        e->len++;
-
-    /* The host the client asked for, without a port. */
-    if (hn > 0) {
-        for (i = hn; i > 0 && is_digit((unsigned char)rq->host[i - 1]); i--)
-            ;
-        if (i > 0 && rq->host[i - 1] == ':' &&
-            (rq->host[0] != '[' || (i > 1 && rq->host[i - 2] == ']')))
-            hn = i - 1;
-    }
-    if (hn > 0)
-        env_addn(e, "SERVER_NAME", rq->host, hn);
-    else
-        env_add(e, "SERVER_NAME", "localhost");
-    env_addr(e, "SERVER_ADDR", "SERVER_PORT", c->fd, false);
-    env_addr(e, "REMOTE_ADDR", "REMOTE_PORT", c->fd, true);
-
-    /* The first two as in Apache's mod_ssl.  cnsa_negotiated() checked them. */
-    env_add(e, "SSL_PROTOCOL", "TLSv1.3");
-    env_add(e, "SSL_CIPHER", CNSA_CIPHERSUITE);
-    env_add(e, "SSL_KEY_EXCHANGE", "ML-KEM-1024");
-    env_add(e, "SSL_SERVER_SIGNATURE", CNSA_KEYTYPE);
-
-    if (rq->cl > 0) {
-        snprintf(num, sizeof num, "%llu", rq->cl);
-        env_add(e, "CONTENT_LENGTH", num);
-    }
-    env_fields(e, c->in, c->headlen);
-    e->v[e->n] = NULL;
-    return !e->full;
-}
-
-/* The header section of a script's response (RFC 3875 section 6). */
-struct cgi_head {
-    int status;
-    char reason[64];
-    char ctype[256];
-    long long clen;                         /* -1: not given */
-    char fields[CGI_HEAD_MAX];              /* the rest, ready to send */
-    size_t flen;
-};
-
-static size_t cgi_head_end(const char *b, size_t n)
-{
-    if (n >= 1 && b[0] == '\n')
-        return 1;                           /* no fields at all */
-    if (n >= 2 && b[0] == '\r' && b[1] == '\n')
-        return 2;
-    return find_head_end(b, n);
-}
-
-/* Parse b[0..len), which cgi_head_end() delimited.  Pure function.  False if
- * the script's output is not something we can turn into a response. */
-static bool parse_cgi_head(const char *b, size_t len, struct cgi_head *h)
-{
-    /* Connection-level fields and those this server sends itself. */
-    static const char *const ours[] = {
-        "connection", "keep-alive", "proxy-connection", "transfer-encoding", "te",
-        "trailer", "upgrade", "server", "date", "x-content-type-options",
-    };
-    size_t pos = 0, i;
-    bool location = false;
-
-    h->status = 0;
-    h->reason[0] = '\0';
-    h->ctype[0] = '\0';
-    h->clen = -1;
-    h->flen = 0;
-
-    while (pos < len) {
-        const char *l = b + pos, *e = memchr(l, '\n', len - pos), *colon, *v;
-        size_t ll, nl, vl;
-        bool skip = false;
-
-        if (e == NULL)
-            return false;
-        ll = (size_t)(e - l);
-        pos += ll + 1;
-        if (ll > 0 && l[ll - 1] == '\r')
-            ll--;
-        if (ll == 0)
-            break;
-        colon = memchr(l, ':', ll);
-        if (colon == NULL || colon == l)
-            return false;
-        nl = (size_t)(colon - l);
-        for (i = 0; i < nl; i++)
-            if (!is_tchar((unsigned char)l[i]))
-                return false;               /* also catches folded lines */
-        v = colon + 1;
-        vl = ll - nl - 1;
-        while (vl > 0 && (*v == ' ' || *v == '\t')) {
-            v++;
-            vl--;
-        }
-        while (vl > 0 && (v[vl - 1] == ' ' || v[vl - 1] == '\t'))
-            vl--;
-        for (i = 0; i < vl; i++)
-            if (((unsigned char)v[i] < 0x20 && v[i] != '\t') || v[i] == 0x7f)
-                return false;
-
-        if (ieq(l, nl, "status")) {
-            if (h->status != 0 || vl < 3 || !is_digit((unsigned char)v[0]) ||
-                !is_digit((unsigned char)v[1]) || !is_digit((unsigned char)v[2]) ||
-                (vl > 3 && v[3] != ' '))
-                return false;
-            h->status = (v[0] - '0') * 100 + (v[1] - '0') * 10 + (v[2] - '0');
-            if (h->status < 200 || h->status > 599)
-                return false;
-            if (vl > 4)
-                snprintf(h->reason, sizeof h->reason, "%.*s", (int)(vl - 4 < 60 ? vl - 4 : 60), v + 4);
-            continue;
-        }
-        if (ieq(l, nl, "content-length")) {
-            if (h->clen >= 0 || vl == 0 || vl > 18)
-                return false;
-            h->clen = 0;
-            for (i = 0; i < vl; i++) {
-                if (!is_digit((unsigned char)v[i]))
-                    return false;
-                h->clen = h->clen * 10 + (v[i] - '0');
-            }
-            continue;
-        }
-        if (ieq(l, nl, "content-type")) {
-            if (h->ctype[0] != '\0' || vl >= sizeof h->ctype)
-                return false;
-            memcpy(h->ctype, v, vl);
-            h->ctype[vl] = '\0';
-            continue;
-        }
-        if (ieq(l, nl, "location"))
-            location = true;
-        for (i = 0; i < sizeof ours / sizeof ours[0]; i++)
-            if (ieq(l, nl, ours[i]))
-                skip = true;
-        if (skip)
-            continue;
-        if (nl + vl + 4 > sizeof h->fields - h->flen)
-            return false;
-        memcpy(h->fields + h->flen, l, nl);
-        h->flen += nl;
-        memcpy(h->fields + h->flen, ": ", 2);
-        h->flen += 2;
-        memcpy(h->fields + h->flen, v, vl);
-        h->flen += vl;
-        memcpy(h->fields + h->flen, "\r\n", 2);
-        h->flen += 2;
-    }
-    if (h->status == 0) {
-        h->status = location ? 302 : 200;
-        snprintf(h->reason, sizeof h->reason, "%s", location ? "Found" : "OK");
-    }
-    return true;
-}
-
-/* How the body of a script's response is delimited. */
-enum framing { FR_NONE, FR_LENGTH, FR_CHUNKED, FR_CLOSE };
-
-struct php_run {
-    struct conn *c;
-    const struct request *rq;
-    pid_t pid;
-    bool keep;
-    bool sent;                              /* response head is on its way */
-    enum framing fr;
-    long long left;                         /* FR_LENGTH: bytes still owed */
-    size_t hlen;                            /* bytes in head[] */
-    char head[CGI_HEAD_MAX];
-    size_t elen;                            /* bytes in err[] */
-    char err[200];
-    struct cgi_head h;
-};
-
-/* Pass body bytes on.  False: the client is gone. */
-static bool php_body(struct php_run *r, const char *p, size_t n)
-{
-    struct conn *c = r->c;
-
-    if (r->fr == FR_LENGTH && (long long)n > r->left)
-        n = (size_t)r->left;                /* more than it announced */
-    if (n == 0 || r->fr == FR_NONE)
-        return true;
-    if (r->fr == FR_CHUNKED && !out_printf(c, "%zx\r\n", n))
-        return false;
-    if (!out_write(c, p, n))
-        return false;
-    if (r->fr == FR_CHUNKED && !out_write(c, "\r\n", 2))
-        return false;
-    if (r->fr == FR_LENGTH)
-        r->left -= (long long)n;
-    c->bytes += n;
-    return true;
-}
-
-static bool php_send_head(struct php_run *r)
-{
-    struct conn *c = r->c;
-    struct cgi_head *h = &r->h;
-    char date[64];
-    bool nobody = h->status == 204 || h->status == 304;
-    bool ok;
-
-    if (nobody || r->rq->m == M_HEAD)
-        r->fr = FR_NONE;
-    else if (h->clen >= 0)
-        r->fr = FR_LENGTH;
-    else
-        r->fr = r->rq->minor >= 1 ? FR_CHUNKED : FR_CLOSE;
-    r->left = h->clen;
-    if (r->fr == FR_CLOSE)
-        r->keep = false;
-    r->sent = true;
-    c->status = h->status;
-
-    http_date(time(NULL), date, sizeof date);
-    ok = out_printf(c, "HTTP/1.1 %d %s\r\nDate: %s\r\n" SERVER_HDR,
-                    h->status, h->reason, date);
-    if (ok && h->ctype[0] != '\0' && !nobody)
-        ok = out_printf(c, "Content-Type: %s\r\nX-Content-Type-Options: nosniff\r\n", h->ctype);
-    if (ok && h->clen >= 0 && !nobody)
-        ok = out_printf(c, "Content-Length: %lld\r\n", h->clen);
-    if (ok && r->fr == FR_CHUNKED)
-        ok = out_printf(c, "Transfer-Encoding: chunked\r\n");
-    if (ok)
-        ok = out_write(c, h->fields, h->flen);
-    if (ok && !r->keep)
-        ok = out_printf(c, "Connection: close\r\n");
-    else if (ok && r->rq->minor == 0)
-        ok = out_printf(c, "Connection: keep-alive\r\n");
-    return ok && out_write(c, "\r\n", 2);
-}
-
-/* Take n bytes the script wrote.  Returns 0, an HTTP status to answer with
- * instead (nothing was sent yet), or -1 if the client is gone. */
-static int php_output(struct php_run *r, const char *p, size_t n)
-{
-    while (!r->sent && n > 0) {
-        size_t k = sizeof r->head - r->hlen, end;
-
-        if (k == 0) {
-            logmsg("%s php: header section over %d bytes", r->c->peer, CGI_HEAD_MAX);
-            return 502;
-        }
-        if (k > n)
-            k = n;
-        memcpy(r->head + r->hlen, p, k);
-        r->hlen += k;
-        p += k;
-        n -= k;
-        end = cgi_head_end(r->head, r->hlen);
-        if (end == 0)
-            continue;
-        if (!parse_cgi_head(r->head, end, &r->h)) {
-            logmsg("%s php: malformed header section", r->c->peer);
-            return 502;
-        }
-        if (!php_send_head(r) || !php_body(r, r->head + end, r->hlen - end))
-            return -1;
-    }
-    return php_body(r, p, n) ? 0 : -1;
-}
-
-/* The script's stderr goes to the log, escaped, line by line. */
-static void php_stderr(struct php_run *r, const char *p, size_t n, bool end)
-{
-    char esc[sizeof r->err * 4 + 4];
-    size_t i;
-
-    for (i = 0; i < n || (end && i == n); i++) {
-        bool nl = i == n || p[i] == '\n';
-
-        if (!nl)
-            r->err[r->elen++] = p[i];
-        if (r->elen > 0 && (nl || r->elen == sizeof r->err)) {
-            log_escape(r->err, r->elen, esc, sizeof esc);
-            logmsg("%s php: %s", r->c->peer, esc);
-            r->elen = 0;
-        }
-    }
-}
-
-static long long mono_ms(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-/* Relay the script's output until it exits.  Returns as php_output(). */
-static int php_relay(struct php_run *r, int out, int err, int pidfd)
-{
-    struct conn *c = r->c;
-    char buf[16384];
-    long long deadline = mono_ms() + g_cfg.php_idle * 1000;
-    int left[2] = { INT_MAX, INT_MAX };     /* bytes to read once it has exited */
-    int fds[2] = { out, err }, s, i;
-    bool exited = false;
-
-    for (;;) {
-        struct pollfd p[4] = { { fds[0], POLLIN, 0 }, { fds[1], POLLIN, 0 },
-                               { exited ? -1 : pidfd, POLLIN, 0 }, { c->fd, 0, 0 } };
-        long long now = mono_ms();
-        int n, wait = deadline > now ? (int)(deadline - now) : 0;
-
-        if (exited && (fds[0] < 0 || left[0] == 0) && (fds[1] < 0 || left[1] == 0))
-            return 0;
-        /* Send what we have before waiting for more. */
-        n = poll(p, 4, c->outlen > 0 && r->sent ? 0 : wait);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            logmsg("poll: %s", strerror(errno));
-            return r->sent ? -1 : 500;
-        }
-        if (n == 0) {
-            if (c->outlen > 0 && r->sent) {
-                if (!out_flush(c))
-                    return -1;
-                continue;
-            }
-            logmsg("%s php: killed after %ld s without output", c->peer, g_cfg.php_idle);
-            return r->sent ? -1 : 504;
-        }
-        /* Only a reset or a close of both directions.  A client may close its
-         * sending side and still wait; if it is in fact gone, the next output
-         * brings the reset, and a silent script is bounded by -t. */
-        if (p[3].revents & (POLLHUP | POLLERR)) {
-            logmsg("%s client went away; stopping its script", c->peer);
-            return -1;
-        }
-        if (p[2].revents != 0) {
-            /* It has exited, so all it wrote is in the pipes.  Read that much
-             * and no more: a background process may hold them open. */
-            exited = true;
-            for (i = 0; i < 2; i++)
-                if (fds[i] >= 0 && ioctl(fds[i], FIONREAD, &left[i]) != 0)
-                    left[i] = 0;
-            continue;
-        }
-        for (i = 0; i < 2; i++) {
-            size_t want = sizeof buf;
-            ssize_t k;
-
-            if (fds[i] < 0 || p[i].revents == 0 || left[i] == 0)
-                continue;
-            if (left[i] < (int)want)
-                want = (size_t)left[i];
-            k = read(fds[i], buf, want);
-            if (k < 0 && errno == EINTR)
-                continue;
-            if (k <= 0) {
-                fds[i] = -1;
-                continue;
-            }
-            if (exited)
-                left[i] -= (int)k;
-            deadline = mono_ms() + g_cfg.php_idle * 1000;
-            if (i == 1) {
-                php_stderr(r, buf, (size_t)k, false);
-                continue;
-            }
-            s = php_output(r, buf, (size_t)k);
-            if (s != 0)
-                return s;
-        }
-    }
-}
-
-/* Runs in the forked process; never returns. */
-static void exec_php(char *const argv[], char *const envp[], int in, int out, int err, pid_t parent)
-{
-    static const int sigs[] = { SIGPIPE, SIGALRM, SIGINT, SIGTERM, SIGCHLD, SIGHUP, SIGQUIT };
-    sigset_t none;
-    size_t i;
-
-    (void)setpgid(0, 0);
-    /* Die with the connection process, however that ends. */
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0 || getppid() != parent)
-        _exit(126);
-    for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
-        signal(sigs[i], SIG_DFL);
-    sigemptyset(&none);
-    sigprocmask(SIG_SETMASK, &none, NULL);
-    if (dup2(in, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0)
-        _exit(126);
-#ifdef SYS_close_range
-    (void)syscall(SYS_close_range, 3U, ~0U, 0U);    /* all are CLOEXEC anyway */
-#endif
-    execve(argv[0], argv, envp);
-    _exit(127);
-}
-
-/* Read the request body into an unlinked in-memory file for the script's stdin.
- * PHP may write before it has read everything; with a file neither side can
- * block the other.  Returns 0, an HTTP status, or -1 if the client is gone. */
-static int read_body(struct conn *c, const struct request *rq, int *fdout)
-{
-    unsigned long long left = rq->cl;
-    size_t have = c->inlen - c->headlen;
-    char buf[16384];
-    const char *p = c->in + c->headlen;
-    int fd, s = 0;
-
-    fd = memfd_create("request-body", MFD_CLOEXEC);
-    if (fd < 0) {
-        logmsg("memfd_create: %s", strerror(errno));
-        return 500;
-    }
-    if (have > left)
-        have = (size_t)left;                /* the rest is the next request */
-    c->bodybuf = have;
-    if (have == 0 && rq->expect_continue && rq->minor >= 1)
-        if (!out_printf(c, "HTTP/1.1 100 Continue\r\n\r\n") || !out_flush(c))
-            s = -1;
-    alarm(BODY_SECS);
-    while (s == 0) {
-        size_t off = 0;
-        int n, err;
-
-        while (off < have) {
-            ssize_t w = write(fd, p + off, have - off);
-            if (w < 0 && errno == EINTR)
-                continue;
-            if (w <= 0) {
-                logmsg("storing a request body: %s", strerror(errno));
-                s = 500;
-                break;
-            }
-            off += (size_t)w;
-        }
-        left -= have;
-        if (s != 0 || left == 0)
-            break;
-        n = SSL_read(c->ssl, buf, (int)(left < sizeof buf ? left : sizeof buf));
-        if (n <= 0) {
-            err = SSL_get_error(c->ssl, n);
-            ERR_clear_error();
-            if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
-                s = 408;                    /* SO_RCVTIMEO expired */
-            } else {
-                if (err != SSL_ERROR_ZERO_RETURN)
-                    c->ssl_dead = true;
-                s = -1;
-            }
-            break;
-        }
-        p = buf;
-        have = (size_t)n;
-    }
-    alarm(0);
-    if (s == 0 && lseek(fd, 0, SEEK_SET) != 0)
-        s = 500;
-    if (s != 0) {
-        close(fd);
-        return s;
-    }
-    c->body_done = true;
-    *fdout = fd;
-    return 0;
-}
-
-/*
- * Run the script at path (rel within the root) and relay its response.
- * keep: whether an answer sent before the body is read may keep the connection.
- * php_keep: the same afterwards.
- */
-static bool run_php(struct conn *c, const struct request *rq, const struct target *tg,
-                    const char *rel, const char *path, bool keep, bool php_keep)
-{
-    static struct cgi_env env;
-    static struct php_run run;
-    /* These are options because short tags are off in distributions' php.ini.
-     * See query_disables_options(). */
-    static char opt[] = "-d", tags[] = "short_open_tag=1";
-    char *argv[4];
-    char php[PATH_MAX];
-    struct php_run *r = &run;
-    int in = -1, out[2] = { -1, -1 }, err[2] = { -1, -1 }, pidfd = -1, s, st = 0;
-    pid_t self = getpid();
-    bool ok;
-
-    memset(r, 0, offsetof(struct php_run, head));
-    r->elen = 0;
-    r->c = c;
-    r->rq = rq;
-    r->keep = php_keep;
-
-    if (rq->cl > (unsigned long long)g_cfg.body_mb << 20)
-        return send_simple(c, rq, 413, NULL, keep);
-    if (access(path, R_OK) != 0)
-        return send_simple(c, rq, errno_status(errno), NULL, keep);
-    if (!build_env(&env, c, rq, tg, rel, path)) {
-        logmsg("%s request does not fit in a CGI environment", c->peer);
-        return send_simple(c, rq, 431, NULL, keep);
-    }
-    if (rq->cl > 0) {
-        s = read_body(c, rq, &in);
-        if (s < 0)
-            return false;
-        if (s > 0)
-            return send_simple(c, rq, s, NULL, false);
-    } else if ((in = open("/dev/null", O_RDONLY | O_CLOEXEC)) < 0) {
-        return send_simple(c, rq, 500, NULL, php_keep);
-    }
-
-    snprintf(php, sizeof php, "%s", g_cfg.php);
-    argv[0] = php;
-    argv[1] = opt;
-    argv[2] = tags;
-    argv[3] = NULL;
-    r->pid = -1;
-    if (pipe2(out, O_CLOEXEC) == 0 && pipe2(err, O_CLOEXEC) == 0)
-        r->pid = fork();
-    if (r->pid == 0)
-        exec_php(argv, env.v, in, out[1], err[1], self);
-    if (r->pid > 0) {
-        (void)setpgid(r->pid, r->pid);      /* both sides, so neither races */
-        pidfd = (int)syscall(SYS_pidfd_open, r->pid, 0U);
-    }
-    if (r->pid < 0 || pidfd < 0)
-        logmsg("cannot start php: %s", strerror(errno));
-    close(in);
-    if (out[1] >= 0)
-        close(out[1]);
-    if (err[1] >= 0)
-        close(err[1]);
-
-    s = pidfd < 0 ? 500 : php_relay(r, out[0], err[0], pidfd);
-    if (r->pid > 0) {
-        if (s != 0)
-            (void)kill(-r->pid, SIGKILL);
-        while (waitpid(r->pid, &st, 0) < 0 && errno == EINTR)
-            ;
-    }
-    if (pidfd >= 0)
-        close(pidfd);
-    if (out[0] >= 0)
-        close(out[0]);
-    if (err[0] >= 0)
-        close(err[0]);
-    php_stderr(r, NULL, 0, true);
-
-    if (s == 0 && WIFSIGNALED(st)) {
-        logmsg("%s php: died from signal %d", c->peer, WTERMSIG(st));
-        s = r->sent ? -1 : 502;
-    } else if (s == 0 && !r->sent) {
-        logmsg("%s php: exit status %d without a response", c->peer, WEXITSTATUS(st));
-        s = 502;
-    } else if (s == 0 && r->fr == FR_LENGTH && r->left > 0) {
-        logmsg("%s php: response is %lld bytes short of its Content-Length", c->peer, r->left);
-        s = -1;
-    }
-    if (s > 0)
-        return send_simple(c, rq, s, NULL, php_keep);
-    if (s < 0) {
-        /* Cut off: no last chunk and no close_notify, so that the client can
-         * tell this from a complete response. */
-        if (!c->ssl_dead)
-            (void)out_flush(c);
-        c->ssl_dead = true;
-        return false;
-    }
-    ok = r->fr != FR_CHUNKED || out_write(c, "0\r\n\r\n", 5);
-    return ok && out_flush(c) && r->keep;
-}
-
-/* Settle on a php-cgi and make sure that is what it is.  The command-line php
- * would ignore SCRIPT_FILENAME and run the request body as a script. */
-static void find_php(void)
-{
-    static const char *const usual[] = { "/usr/bin/php-cgi", "/usr/local/bin/php-cgi" };
-    static char o1[] = "-n", o2[] = "-v", path[] = "PATH=/usr/bin:/bin";
-    char *argv[] = { NULL, o1, o2, NULL }, *envp[] = { path, NULL };
-    char name[PATH_MAX], buf[512], esc[256];
-    size_t len = 0, i;
-    int p[2], in, st = 0;
-    long long deadline = mono_ms() + 10000;
-    pid_t pid, self = getpid();
-
-    for (i = 0; g_cfg.php == NULL && i < sizeof usual / sizeof usual[0]; i++)
-        if (access(usual[i], X_OK) == 0)
-            g_cfg.php = usual[i];
-    if (g_cfg.php == NULL)
-        die("no php-cgi in /usr/bin or /usr/local/bin; install it (Debian and Ubuntu: "
-            "apt install php-cgi) or name it with -P");
-    if (snprintf(name, sizeof name, "%s", g_cfg.php) >= (int)sizeof name || name[0] != '/')
-        die("-P must be an absolute path");
-    argv[0] = name;
-
-    in = open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (in < 0 || pipe2(p, O_CLOEXEC) != 0)
-        die("cannot run %s: %s", name, strerror(errno));
-    pid = fork();
-    if (pid < 0)
-        die("fork: %s", strerror(errno));
-    if (pid == 0)
-        exec_php(argv, envp, in, p[1], in, self);
-    close(in);
-    close(p[1]);
-    while (len < sizeof buf - 1) {
-        struct pollfd pfd = { p[0], POLLIN, 0 };
-        long long now = mono_ms();
-        ssize_t n;
-
-        if (poll(&pfd, 1, deadline > now ? (int)(deadline - now) : 0) <= 0)
-            break;
-        n = read(p[0], buf + len, sizeof buf - 1 - len);
-        if (n <= 0)
-            break;
-        len += (size_t)n;
-    }
-    buf[len] = '\0';
-    close(p[0]);
-    (void)kill(pid, SIGKILL);               /* it has said what we need */
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
-        ;
-    if (strncmp(buf, "PHP ", 4) != 0 || strstr(buf, "(cgi-fcgi)") == NULL)
-        die("%s is not a working php-cgi (\"%s -v\" must say cgi-fcgi)", name, name);
-    log_escape(buf, strcspn(buf, "(\n"), esc, sizeof esc);
-    logmsg("running .php files with %s: %s", name, esc);
-}
-
-/* ------------------------------------------------------------------------ */
 /* Request dispatch                                                          */
 /* ------------------------------------------------------------------------ */
 
-/* Serve the regular file rel, which lookup() saw as *st: run it or send it. */
-static bool serve_file(struct conn *c, const struct request *rq, const struct target *tg,
-                       const char *rel, const struct stat *st, bool keep, bool php_keep)
-{
-    char path[PATH_MAX];
-    enum php_kind kind;
-    int s = script_path(rel, st, path, sizeof path);
-
-    if (s != 0)
-        return send_simple(c, rq, s, NULL, keep);
-    /* Check the name asked for and the name behind any symlink, so that a
-     * link such as readme.txt -> index.php cannot hand out the source. */
-    kind = php_kind(rel);
-    if (kind == PHP_NO)
-        kind = php_kind(path);
-    if (kind == PHP_REFUSE)
-        return send_simple(c, rq, 403, NULL, keep);
-    if (kind == PHP_RUN) {
-        if (rq->m == M_OPTIONS)
-            return send_simple(c, rq, 204, ALLOW_PHP_HDR, keep);
-        return run_php(c, rq, tg, rel, path, keep, php_keep);
-    }
-    if (rq->m == M_OPTIONS)
-        return send_simple(c, rq, 204, ALLOW_HDR, keep);
-    if (rq->m != M_GET && rq->m != M_HEAD)
-        return send_simple(c, rq, 405, ALLOW_HDR, keep);
-    if (rq->cl > 0)
-        return send_simple(c, rq, 413, NULL, keep);
-    return send_regular(c, rq, rel, st, keep);
-}
-
-/* keep: may the connection stay open if the request body is never read.
- * php_keep: the same once run_php() has read it. */
 static bool serve_target(struct conn *c, const struct request *rq,
-                         const struct target *tg, bool keep, bool php_keep)
+                         const struct target *tg, bool keep)
 {
-    static const char *const indexes[] = { "index.php", "index.html" };
     struct stat st;
-    size_t i;
     int s = lookup(tg->rel, &st);
 
     if (s != 0)
@@ -2263,34 +1274,27 @@ static bool serve_target(struct conn *c, const struct request *rq,
     if (S_ISREG(st.st_mode)) {
         if (tg->trailing_slash)
             return send_simple(c, rq, 404, NULL, keep);
-        return serve_file(c, rq, tg, tg->rel, &st, keep, php_keep);
+        return send_regular(c, rq, tg->rel, &st, keep);
     }
     if (S_ISDIR(st.st_mode)) {
-        if (!tg->trailing_slash && rq->m != M_OPTIONS)
-            return send_redirect(c, rq, tg, keep);
-        for (i = 0; i < sizeof indexes / sizeof indexes[0]; i++) {
-            char idx[sizeof tg->rel + sizeof "/index.html"];
-            struct stat ist;
-            int n, is;
+        char idx[sizeof tg->rel + sizeof "/index.html"];
+        int n;
 
-            if (strcmp(tg->rel, ".") == 0)
-                n = snprintf(idx, sizeof idx, "%s", indexes[i]);
-            else
-                n = snprintf(idx, sizeof idx, "%s/%s", tg->rel, indexes[i]);
-            if (n <= 0 || (size_t)n >= sizeof idx)
-                continue;
-            is = lookup(idx, &ist);
+        if (!tg->trailing_slash)
+            return send_redirect(c, rq, tg, keep);
+        if (strcmp(tg->rel, ".") == 0)
+            n = snprintf(idx, sizeof idx, "index.html");
+        else
+            n = snprintf(idx, sizeof idx, "%s/index.html", tg->rel);
+        if (n > 0 && (size_t)n < sizeof idx) {
+            struct stat ist;
+            int is = lookup(idx, &ist);
+
             if (is == 0 && S_ISREG(ist.st_mode))
-                return serve_file(c, rq, tg, idx, &ist, keep, php_keep);
+                return send_regular(c, rq, idx, &ist, keep);
             if (is == 403 || is == 500)
                 return send_simple(c, rq, is, NULL, keep);
         }
-        if (rq->m == M_OPTIONS)
-            return send_simple(c, rq, 204, ALLOW_HDR, keep);
-        if (rq->m != M_GET && rq->m != M_HEAD)
-            return send_simple(c, rq, 405, ALLOW_HDR, keep);
-        if (rq->cl > 0)
-            return send_simple(c, rq, 413, NULL, keep);
         if (g_cfg.listing)
             return send_listing(c, rq, tg->rel, keep);
         return send_simple(c, rq, 403, NULL, keep);
@@ -2318,14 +1322,11 @@ static void log_request(const struct conn *c, const struct request *rq)
 static bool handle_request(struct conn *c, const struct request *rq, bool force_close)
 {
     static struct target tg;
-    bool want, keep, ok;
+    bool keep, ok;
     int s;
 
-    want = !force_close &&
+    keep = !force_close &&
            (rq->minor >= 1 ? !rq->conn_close : (rq->conn_keep_alive && !rq->conn_close));
-    /* A body nobody reads must not be taken for the next request. */
-    keep = want && rq->cl == 0;
-    c->body_done = rq->cl == 0;
     c->status = 0;
     c->bytes = 0;
 
@@ -2336,24 +1337,24 @@ static bool handle_request(struct conn *c, const struct request *rq, bool force_
     case M_KNOWN_OTHER:
         ok = send_simple(c, rq, 405, ALLOW_HDR, keep);
         break;
+    case M_OPTIONS:
+        s = resolve_target(rq->target, rq->target_len, g_cfg.allow_dot, &tg);
+        ok = send_simple(c, rq, s ? s : 204, s ? NULL : ALLOW_HDR, keep);
+        break;
     case M_GET:
     case M_HEAD:
-    case M_OPTIONS:
-    case M_SCRIPT:
     default:
         s = resolve_target(rq->target, rq->target_len, g_cfg.allow_dot, &tg);
-        if (s == 0 && tg.asterisk && rq->m != M_OPTIONS)
+        if (s == 0 && tg.asterisk)
             s = 400;
         if (s != 0)
             ok = send_simple(c, rq, s, NULL, keep);
-        else if (tg.asterisk)
-            ok = send_simple(c, rq, 204, ALLOW_PHP_HDR, keep);
         else
-            ok = serve_target(c, rq, &tg, keep, want);
+            ok = serve_target(c, rq, &tg, keep);
         break;
     }
     log_request(c, rq);
-    return ok && want && c->body_done;
+    return ok && keep;
 }
 
 /*
@@ -2434,10 +1435,7 @@ static void serve_connection(struct conn *c)
             log_request(c, &rq);
             return;
         }
-        c->headlen = hlen;
-        c->bodybuf = 0;
         keep = handle_request(c, &rq, nreq == MAX_REQS_PER_CONN - 1);
-        hlen += c->bodybuf;
         memmove(c->in, c->in + hlen, c->inlen - hlen);
         c->inlen -= hlen;
         if (!keep)
@@ -2708,24 +1706,19 @@ static void usage(const char *argv0)
 {
     fprintf(stderr,
         "usage: %s -c CERT.pem -k KEY.pem [options]\n"
-        "Serves the current directory, and runs its .php files, over HTTP/1.1 on TLS 1.3\n"
-        "with the CNSA 2.0 suite (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-384).\n\n"
+        "Serves the current directory over HTTP/1.1 on TLS 1.3 with the CNSA 2.0 suite\n"
+        "(ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-384).\n\n"
         "  -c FILE   certificate chain (PEM); leaf first, every cert ML-DSA-87\n"
         "  -k FILE   ML-DSA-87 private key (PEM)\n"
         "  -p PORT   port to listen on (default %s)\n"
         "  -b ADDR   address to bind (default: \"::\" dual-stack, else 0.0.0.0)\n"
         "  -u USER   drop to USER after binding (required when started as root)\n"
         "  -n NUM    maximum concurrent connections (default %d)\n"
-        "  -P FILE   php-cgi to run scripts with (default: /usr/bin/php-cgi or\n"
-        "            /usr/local/bin/php-cgi)\n"
-        "  -t SECS   kill a script after this long without output (default %d)\n"
-        "  -m MB     largest request body for a script (default %d); PHP has its own\n"
-        "            limits, post_max_size and upload_max_filesize\n"
-        "  -l        generate directory listings when no index.php or index.html exists\n"
+        "  -l        generate directory listings when no index.html exists\n"
         "  -d        serve dotfiles (names beginning with '.'); default: 404\n"
         "  -F        require the OpenSSL FIPS provider for all cryptography\n"
         "  -h        this help\n",
-        argv0, DEFAULT_PORT, DEFAULT_MAX_CHILD, PHP_IDLE_SECS, BODY_MB);
+        argv0, DEFAULT_PORT, DEFAULT_MAX_CHILD);
 }
 
 static void on_term(int sig) { (void)sig; g_stop = 1; }
@@ -2832,16 +1825,7 @@ static bool parse_port(const char *s)
     return v >= 1 && v <= 65535;
 }
 
-static bool parse_num(const char *s, long lo, long hi, long *out)
-{
-    char *end;
-
-    errno = 0;
-    *out = strtol(s, &end, 10);
-    return errno == 0 && end != s && *end == '\0' && *out >= lo && *out <= hi;
-}
-
-#ifndef PQPHPHTTPD_NO_MAIN
+#ifndef PQCHTTPD_NO_MAIN
 int main(int argc, char **argv)
 {
     struct sigaction sa;
@@ -2849,36 +1833,29 @@ int main(int argc, char **argv)
     sigset_t block, old;
     uid_t run_uid = 0;
     gid_t run_gid = 0;
+    char cwd[PATH_MAX];
     SSL_CTX *ctx;
     long nchildren = 0;
     int opt, lfd, fd;
 
-    while ((opt = getopt(argc, argv, "c:k:p:b:u:n:P:t:m:ldFh")) != -1) {
+    while ((opt = getopt(argc, argv, "c:k:p:b:u:n:ldFh")) != -1) {
         switch (opt) {
         case 'c': g_cfg.cert = optarg; break;
         case 'k': g_cfg.key = optarg; break;
         case 'p': g_cfg.port = optarg; break;
         case 'b': g_cfg.bind = optarg; break;
         case 'u': g_cfg.user = optarg; break;
-        case 'P': g_cfg.php = optarg; break;
-        case 'n':
-            if (!parse_num(optarg, 1, 4096, &g_cfg.max_children)) {
+        case 'n': {
+            char *end;
+            errno = 0;
+            g_cfg.max_children = strtol(optarg, &end, 10);
+            if (errno != 0 || *end != '\0' || g_cfg.max_children < 1 ||
+                g_cfg.max_children > 4096) {
                 fprintf(stderr, "-n must be between 1 and 4096\n");
                 return 2;
             }
             break;
-        case 't':
-            if (!parse_num(optarg, 1, 86400, &g_cfg.php_idle)) {
-                fprintf(stderr, "-t must be between 1 and 86400\n");
-                return 2;
-            }
-            break;
-        case 'm':
-            if (!parse_num(optarg, 0, 2048, &g_cfg.body_mb)) {
-                fprintf(stderr, "-m must be between 0 and 2048\n");
-                return 2;
-            }
-            break;
+        }
         case 'l': g_cfg.listing = true; break;
         case 'd': g_cfg.allow_dot = true; break;
         case 'F': g_cfg.fips = true; break;
@@ -2894,14 +1871,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "invalid port: %s\n", g_cfg.port);
         return 2;
     }
-
-    /* Scripts get pipes on 0, 1 and 2; make sure nothing of ours is there. */
-    do {
-        fd = open("/dev/null", O_RDWR);
-    } while (fd >= 0 && fd <= 2);
-    if (fd < 0)
-        die("cannot open /dev/null: %s", strerror(errno));
-    close(fd);
 
     /* No core dumps or ptrace by other processes of this user: the
      * process holds the private key. */
@@ -2933,8 +1902,8 @@ int main(int argc, char **argv)
         die(errno == ENOSYS ? "kernel lacks openat2(2); Linux >= 5.6 is required"
                             : "openat2 probe failed: %s", strerror(errno));
     close(fd);
-    if (getcwd(g_docroot, sizeof g_docroot) == NULL)
-        die("cannot name the current directory: %s", strerror(errno));
+    if (getcwd(cwd, sizeof cwd) == NULL)
+        snprintf(cwd, sizeof cwd, ".");
 
     if (OPENSSL_init_ssl(OPENSSL_INIT_LOAD_CONFIG, NULL) != 1)
         die("OpenSSL initialisation failed");
@@ -2951,10 +1920,6 @@ int main(int argc, char **argv)
     (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);   /* reset by credential change */
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
         die("PR_SET_NO_NEW_PRIVS: %s", strerror(errno));
-    find_php();
-    if (access(g_cfg.key, R_OK) == 0)
-        logmsg("warning: scripts run as this user and can read the private key %s; "
-               "start as root with -u and keep the key root-only", g_cfg.key);
 
     memset(&sa, 0, sizeof sa);
     sigemptyset(&sa.sa_mask);
@@ -2970,7 +1935,7 @@ int main(int argc, char **argv)
     sigaddset(&block, SIGTERM);
     sigaddset(&block, SIGCHLD);
 
-    logmsg("%s listening on %s port %s, serving %s", SERVER_NAME, g_cfg.bind, g_cfg.port, g_docroot);
+    logmsg("%s listening on %s port %s, serving %s", SERVER_NAME, g_cfg.bind, g_cfg.port, cwd);
     logmsg("TLS 1.3 only: %s, %s, %s; no 0-RTT, no resumption; %s%s",
            CNSA_CIPHERSUITE, CNSA_GROUP, CNSA_KEYTYPE, OpenSSL_version(OPENSSL_VERSION),
            g_cfg.fips ? ", FIPS provider" : "");
@@ -3033,4 +1998,4 @@ int main(int argc, char **argv)
     SSL_CTX_free(ctx);
     return 0;
 }
-#endif /* PQPHPHTTPD_NO_MAIN */
+#endif /* PQCHTTPD_NO_MAIN */

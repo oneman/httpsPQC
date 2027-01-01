@@ -1,11 +1,11 @@
 /* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
- * libFuzzer harness for pqget: the response reader (status line, header
+ * libFuzzer harness for PQCurl: the response reader (status line, header
  * section, 1xx handling, Content-Length / chunked / close-delimited bodies,
  * trailers), URL parsing and redirect resolution.
  *
- *   clang -g -O1 -fsanitize=fuzzer,address,undefined -DPQGET_NO_MAIN \
+ *   clang -g -O1 -fsanitize=fuzzer,address,undefined -DPQCURL_NO_MAIN \
  *         -I$OPENSSL/include tests/fuzz_client.c -L$OPENSSL/lib -lssl -lcrypto
  *
  * Invariants checked besides memory safety:
@@ -15,7 +15,7 @@
  *     ".." path segment.
  */
 #include <stddef.h>
-#include "../pqget.c"
+#include "../PQCurl.c"
 
 static void check_target(const struct url *u)
 {

@@ -2,13 +2,13 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
-End-to-end tests for pqhttpd.
+End-to-end tests for PQChttpd.
 
 Uses `openssl s_client` (OpenSSL >= 3.5) as the TLS client, because few other
 clients speak ML-KEM-1024 / ML-DSA-87 yet.  Creates its own PKI, fixture tree
 and server instances in a temporary directory.
 
-usage: tests/run_tests.py --server ./pqhttpd --openssl /path/to/openssl [--quick]
+usage: tests/run_tests.py --server ./PQChttpd --openssl /path/to/openssl [--quick]
 """
 import argparse
 import concurrent.futures
@@ -29,7 +29,7 @@ ROOT = os.path.dirname(HERE)
 CNSA = ["-groups", "MLKEM1024", "-sigalgs", "mldsa87",
         "-ciphersuites", "TLS_AES_256_GCM_SHA384"]
 
-SERVER_HEADER = ("pqhttpd/1.0 (Copyright 2026 Richards American Defense Company, "
+SERVER_HEADER = ("PQChttpd/1.0 (Copyright 2026 Richards American Defense Company, "
                  "Commercial and Government Entity (CAGE) Code 9MY38)")
 
 results = []
@@ -173,8 +173,8 @@ def make_pkis(opts, openssl):
     return good, bad
 
 
-# Expected Content-Type for each extension pqhttpd knows.  Written out by hand
-# (not derived from pqhttpd.c) so a typo in the server's table is caught.
+# Expected Content-Type for each extension PQChttpd knows.  Written out by hand
+# (not derived from PQChttpd.c) so a typo in the server's table is caught.
 MIME_TYPES = {
     "html": "text/html; charset=utf-8", "htm": "text/html; charset=utf-8",
     "xhtml": "application/xhtml+xml",
@@ -803,7 +803,7 @@ def main():
     class O:
         pass
     opts = O()
-    opts.tmp = tempfile.mkdtemp(prefix="pqhttpd-test-")
+    opts.tmp = tempfile.mkdtemp(prefix="PQChttpd-test-")
     srv = None
     try:
         good, bad = make_pkis(opts, args.openssl)

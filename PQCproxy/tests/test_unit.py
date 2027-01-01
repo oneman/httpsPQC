@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for pqproxy's parser and decryptor (no network, no OpenSSL).
+"""Unit tests for PQCproxy's parser and decryptor (no network, no OpenSSL).
 
-    python3 pqproxy/tests/test_unit.py
+    python3 PQCproxy/tests/test_unit.py
 """
 
 import os

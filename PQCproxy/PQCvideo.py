@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-"""pqvideo: turn a pqproxy trace into a narrated explainer video.
+"""PQCvideo: turn a PQCproxy trace into a narrated explainer video.
 
-    pqproxy.py -l 9443 -u 127.0.0.1:8443 --keylog keys.txt --trace demo.jsonl
-    SSLKEYLOGFILE=keys.txt pqget -C ca.pem https://localhost:9443/
-    pqvideo.py demo.jsonl -o pq.mp4
+    PQCproxy.py -l 9443 -u 127.0.0.1:8443 --keylog keys.txt --trace demo.jsonl
+    SSLKEYLOGFILE=keys.txt PQCurl -C ca.pem https://localhost:9443/
+    PQCvideo.py demo.jsonl -o PQC.mp4
 
 The frames come from the same web page as the live view (ui/index.html),
 rendered frame by frame in headless Chromium, so the video looks exactly like
-pqproxy.  Narration is built from what is actually in the trace (sizes,
+PQCproxy.  Narration is built from what is actually in the trace (sizes,
 algorithms, certificate names), spoken with Kokoro TTS when it is installed,
 and always written as burned-in captions plus an .srt file.
 
@@ -31,7 +31,7 @@ import wave
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(HERE, "ui", "index.html")
 
-LINKS = ["github.com/oneman/pqhttpd", "x.com/rawdod/status/2128910439824388411"]
+LINKS = ["github.com/oneman/httpsPQC", "x.com/rawdod/status/2128910439824388411"]
 
 # --------------------------------------------------------------------------
 # Words for the voice.  Captions keep the written form.
@@ -43,7 +43,7 @@ SPOKEN = [
     (r"HMAC", "H-mac"), (r"HKDF", "H K D F"), (r"TLS 1\.3", "T L S one point three"),
     (r"CNSA 2\.0", "C N S A two point oh"), (r"X25519", "X twenty-five five nineteen"),
     (r"ECDSA", "E C D S A"), (r"P-384", "P three eighty-four"), (r"RSA", "R S A"),
-    (r"pqhttpd", "P Q H T T P D"), (r"pqget", "P Q get"), (r"pqproxy", "P Q proxy"),
+    (r"PQChttpd", "P Q C H T T P D"), (r"PQCurl", "P Q curl"), (r"PQCproxy", "P Q C proxy"),
     (r"HTTP/1\.1", "H T T P one point one"), (r"HTTP", "H T T P"), (r"GET /", "get slash"),
     (r"ClientHello", "Client Hello"), (r"ServerHello", "Server Hello"),
     (r"HelloRetryRequest", "Hello Retry Request"),
@@ -77,7 +77,7 @@ def load_trace(path):
             try:
                 events.append(json.loads(line))
             except json.JSONDecodeError as e:
-                raise SystemExit("pqvideo: %s line %d is not JSON: %s" % (path, ln, e))
+                raise SystemExit("PQCvideo: %s line %d is not JSON: %s" % (path, ln, e))
     return events
 
 
@@ -100,7 +100,7 @@ def pick_conn(events, want):
     conns = [e["conn"] for e in events if e.get("type") == "conn_open"]
     if want is not None:
         if want not in conns:
-            raise SystemExit("pqvideo: connection #%d is not in the trace (have %s)" % (
+            raise SystemExit("PQCvideo: connection #%d is not in the trace (have %s)" % (
                 want, ", ".join("#%d" % c for c in conns) or "none"))
         return want
     for c in conns:
@@ -108,7 +108,7 @@ def pick_conn(events, want):
         if any(t.startswith("ClientHello") for t in titles) and any(
                 t.startswith("ServerHello") for t in titles):
             return c
-    raise SystemExit("pqvideo: no connection with a TLS handshake in the trace")
+    raise SystemExit("PQCvideo: no connection with a TLS handshake in the trace")
 
 
 def msg_info(ev, name):
@@ -122,7 +122,7 @@ def narrate_step(ev, ctx):
     """Caption text for one diagram step (the voice reads spoken(caption))."""
     t = ev["type"]
     if t == "conn_open":
-        s = "pqget connects to pqhttpd through pqproxy, which copies every byte unchanged and explains it."
+        s = "PQCurl connects to PQChttpd through PQCproxy, which copies every byte unchanged and explains it."
         if ev.get("keylog"):
             s += " It also has the client's key log, so it can decrypt what an eavesdropper can't."
         return s
@@ -130,7 +130,7 @@ def narrate_step(ev, ctx):
         return "Connection closed: %s up, %s down. Every connection does this full post-quantum handshake; there is no resumption." % (
             kb(ev["c2s_bytes"]), kb(ev["s2c_bytes"]))
     title = ev.get("title", "")
-    who = "pqget" if ev["dir"] == "c2s" else "pqhttpd"
+    who = "PQCurl" if ev["dir"] == "c2s" else "PQChttpd"
     k = ev.get("kind")
     if title.startswith("ClientHello"):
         info = msg_info(ev, "ClientHello") or {}
@@ -139,7 +139,7 @@ def narrate_step(ev, ctx):
         if bad:
             s = "The client opens with a ClientHello in clear text. It offers non-CNSA options too, which a CNSA 2.0 server refuses."
         else:
-            s = ("pqget opens with a ClientHello, in clear text. It offers exactly one choice for everything: "
+            s = ("PQCurl opens with a ClientHello, in clear text. It offers exactly one choice for everything: "
                  "TLS 1.3, AES-256-GCM, ML-KEM-1024 and ML-DSA-87.")
         if shares:
             g, n = shares[0]
@@ -151,7 +151,7 @@ def narrate_step(ev, ctx):
     if title.startswith("ServerHello"):
         info = msg_info(ev, "ServerHello") or {}
         n = info.get("share_len") or 0
-        return ("pqhttpd answers with a ServerHello. Its key share is a %s-byte ML-KEM ciphertext: it locked a fresh "
+        return ("PQChttpd answers with a ServerHello. Its key share is a %s-byte ML-KEM ciphertext: it locked a fresh "
                 "shared secret to the client's public key. Only the client can unlock it, and no known quantum "
                 "algorithm can." % format(n, ","))
     if k == "ccs":
@@ -169,7 +169,7 @@ def narrate_step(ev, ctx):
             c = certs[0] if certs else {}
             if c.get("key_alg") == "ML-DSA-87" and c.get("sig_alg") == "ML-DSA-87":
                 return ("The certificate. A %s ML-DSA-87 public key, signed with a %s ML-DSA-87 signature. "
-                        "pqget checks that the whole chain, root included, is ML-DSA-87." % (
+                        "PQCurl checks that the whole chain, root included, is ML-DSA-87." % (
                             format(c["key_bytes"], ",") + " byte", format(c["sig_bytes"], ",") + " byte"))
             return "The server's certificate chain."
         if title.startswith("CertificateVerify"):
@@ -258,11 +258,11 @@ def build_script(events, conn):
     segs = []
     segs.append({"kind": "overlay", "data": {
         "kicker": "POST-QUANTUM TLS, PACKET BY PACKET",
-        "title": "What pqget and pqhttpd actually send",
-        "subtitle": "One real connection, captured by pqproxy and explained record by record.",
+        "title": "What PQCurl and PQChttpd actually send",
+        "subtitle": "One real connection, captured by PQCproxy and explained record by record.",
         "chips": [["TLS 1.3", "cy"], ["ML-KEM-1024", "mg"], ["ML-DSA-87", "yl"], ["AES-256-GCM", "vi"], ["CNSA 2.0", "li"]],
-    }, "caption": "Here is what post-quantum TLS looks like on the wire: one real connection between pqget and "
-                  "pqhttpd, captured by pqproxy, every packet explained."})
+    }, "caption": "Here is what post-quantum TLS looks like on the wire: one real connection between PQCurl and "
+                  "PQChttpd, captured by PQCproxy, every packet explained."})
     ctx = {}
     for e in events:
         if e.get("conn") != conn or e.get("type") not in ("record", "conn_open", "conn_close"):
@@ -273,7 +273,7 @@ def build_script(events, conn):
     rows, say = [], []
     if s["ch_share"] and s["sh_share"]:
         kex = s["ch_share"] + s["sh_share"]
-        rows += [{"label": "ML-KEM-1024 key exchange (public key + ciphertext)", "bytes": kex, "kind": "pq"},
+        rows += [{"label": "ML-KEM-1024 key exchange (public key + ciphertext)", "bytes": kex, "kind": "PQC"},
                  {"label": "vs X25519 key exchange (classical)", "bytes": 64, "kind": "dim", "ghost": True}]
         say.append("The post-quantum key exchange costs %s bytes, where X25519 needs 64." % format(kex, ","))
     if s["cert_key"] and s["cv_sig"]:
@@ -289,14 +289,14 @@ def build_script(events, conn):
         segs.append({"kind": "overlay", "data": {
             "kicker": "THE BYTE BILL", "title": "What post-quantum costs",
             "rows": rows,
-            "note": "Classical sizes are for comparison only; pqhttpd and pqget never fall back to them."},
+            "note": "Classical sizes are for comparison only; PQChttpd and PQCurl never fall back to them."},
             "caption": " ".join(say)})
     segs.append({"kind": "overlay", "data": {
         "kicker": "TLS 1.3 · ML-KEM-1024 · ML-DSA-87 · AES-256-GCM",
-        "title": "pqhttpd + pqget",
+        "title": "PQChttpd + PQCurl",
         "subtitle": "A post-quantum web server and client. No hybrids, no fallbacks.",
         "links": LINKS,
-    }, "caption": "pqhttpd and pqget: post-quantum TLS with no classical fallback. "
+    }, "caption": "PQChttpd and PQCurl: post-quantum TLS with no classical fallback. "
                   "The proxy that made this video is in the repo too. Code's on GitHub."})
     return segs
 
@@ -370,16 +370,16 @@ def render_part(job):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto("file://" + UI + "?video=1")
-        page.wait_for_function("window.PQ_READY === true")
+        page.wait_for_function("window.PQC_READY === true")
         page.evaluate("document.fonts.ready")
-        page.evaluate("(o) => PQ.video(o)", page_opts)
+        page.evaluate("(o) => PQC.video(o)", page_opts)
         ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
         try:
             for fi in range(f0, f1):
-                page.evaluate("(t) => PQ.renderAt(t)", fi / fps)
+                page.evaluate("(t) => PQC.renderAt(t)", fi / fps)
                 ff.stdin.write(page.screenshot(type="png", caret="hide"))
                 if k == 0 and fi % (fps * 10) == 0:
-                    print("pqvideo: rendering, part 1 at %.0f s (video is %.0f s)" % (fi / fps, total),
+                    print("PQCvideo: rendering, part 1 at %.0f s (video is %.0f s)" % (fi / fps, total),
                           file=sys.stderr, flush=True)
         finally:
             ff.stdin.close()
@@ -393,9 +393,9 @@ def render_part(job):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Render a pqproxy trace as a narrated explainer video.")
-    ap.add_argument("trace", help="JSON-lines trace written by pqproxy --trace")
-    ap.add_argument("-o", "--output", default="pqproxy.mp4", help="output .mp4 (default pqproxy.mp4)")
+    ap = argparse.ArgumentParser(description="Render a PQCproxy trace as a narrated explainer video.")
+    ap.add_argument("trace", help="JSON-lines trace written by PQCproxy --trace")
+    ap.add_argument("-o", "--output", default="PQCproxy.mp4", help="output .mp4 (default PQCproxy.mp4)")
     ap.add_argument("--conn", type=int, help="connection number to show (default: the first with a handshake)")
     ap.add_argument("--portrait", action="store_true", help="1080x1920 instead of 1920x1080")
     ap.add_argument("--fps", type=int, default=30)
@@ -403,7 +403,7 @@ def main(argv=None):
                     help="directory with kokoro-v1.0.onnx and voices-v1.0.bin; without it the video is silent")
     ap.add_argument("--voice", default="af_heart", help="Kokoro voice (default af_heart)")
     ap.add_argument("--speed", type=float, default=1.15, help="speech speed (default 1.15)")
-    ap.add_argument("--chromium", default=os.environ.get("PQVIDEO_CHROMIUM"),
+    ap.add_argument("--chromium", default=os.environ.get("PQCVIDEO_CHROMIUM"),
                     help="Chromium executable for Playwright, if its own isn't installed")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                     help="browser processes rendering in parallel (default: CPUs - 1)")
@@ -419,20 +419,20 @@ def main(argv=None):
             print("[%s] %s" % (s.get("id", s["kind"]), s["caption"]))
         return 0
     if not shutil.which("ffmpeg"):
-        raise SystemExit("pqvideo: ffmpeg not found")
+        raise SystemExit("PQCvideo: ffmpeg not found")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        raise SystemExit("pqvideo: needs Playwright: python3 -m pip install playwright")
+        raise SystemExit("PQCvideo: needs Playwright: python3 -m pip install playwright")
 
     voice = None
     if args.voice_dir:
         try:
             voice = Voice(args.voice_dir, args.voice, args.speed)
         except Exception as e:
-            raise SystemExit("pqvideo: can't load Kokoro TTS from %s: %s" % (args.voice_dir, e))
+            raise SystemExit("PQCvideo: can't load Kokoro TTS from %s: %s" % (args.voice_dir, e))
 
-    tmp = tempfile.mkdtemp(prefix="pqvideo-")
+    tmp = tempfile.mkdtemp(prefix="PQCvideo-")
     try:
         # 1. audio + timings
         LEAD, GAP, TAIL = 0.5, 0.35, 1.6
@@ -507,7 +507,7 @@ def main(argv=None):
         page_opts = {
             "events": events, "conn": conn, "segments": page_segments, "captions": caps,
             "portrait": args.portrait, "introAt": first_step - 0.2,
-            "subtitle": "One real pqget → pqhttpd connection, explained record by record"}
+            "subtitle": "One real PQCurl → PQChttpd connection, explained record by record"}
         jobs = max(1, min(args.jobs, nframes // (args.fps * 5) or 1))
         bounds = [nframes * k // jobs for k in range(jobs + 1)]
         work = [(k, bounds[k], bounds[k + 1], W, H, args.fps, args.chromium, page_opts,
@@ -529,8 +529,8 @@ def main(argv=None):
                     "-t", "%.3f" % total]
         cmd += ["-c:v", "copy", "-movflags", "+faststart", args.output]
         subprocess.run(cmd, check=True)
-        print("pqvideo: wrote %s (%.1f s, %s) and %s" % (args.output, total, "narrated" if voice else "silent",
-                                                         srt_path), file=sys.stderr)
+        print("PQCvideo: wrote %s (%.1f s, %s) and %s" % (args.output, total, "narrated" if voice else "silent",
+                                                          srt_path), file=sys.stderr)
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

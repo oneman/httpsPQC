@@ -2,7 +2,7 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
-Interoperability tests: real handshakes between pqhttpd / pqget and TLS stacks
+Interoperability tests: real handshakes between PQChttpd / PQCurl and TLS stacks
 that are not OpenSSL. Both directions, where the peer has a client and a server.
 
 A peer is tested only if its option is given; all of them are optional:
@@ -18,7 +18,7 @@ A peer is tested only if its option is given; all of them are optional:
                         example /etc/opt/chrome/policies/managed. A policy file
                         is written there for the test and then removed.
 
-usage: tests/run_interop_tests.py --client ./pqget --server ./pqhttpd \\
+usage: tests/run_interop_tests.py --client ./PQCurl --server ./PQChttpd \\
            --openssl /path/to/openssl [peers...]
 """
 import argparse
@@ -36,7 +36,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-MARK = "pqhttpd interop page"
+MARK = "PQChttpd interop page"
 SUITE = "TLSv1.3 TLS_AES_256_GCM_SHA384 MLKEM1024 ML-DSA-87"
 
 # Failures that are the peer's bug, not ours. They are reported as KNOWN and
@@ -121,30 +121,30 @@ class Server:
 # The two directions
 # --------------------------------------------------------------------------
 
-def pqhttpd(pki):
+def PQChttpd(pki):
     cmd = [A.server, "-c", pki + "/cert.pem", "-k", pki + "/key.pem", "-b", "127.0.0.1"]
     if os.geteuid() == 0:
         cmd += ["-u", "nobody"]
-    return Server("pqhttpd", lambda port: cmd + ["-p", str(port)], cwd=os.path.join(TMP, "www"))
+    return Server("PQChttpd", lambda port: cmd + ["-p", str(port)], cwd=os.path.join(TMP, "www"))
 
 
 def peer_client(name, pki, make_cmd, version="", stdin=None, **kw):
-    """The peer fetches / from pqhttpd. pqhttpd's own log says what was negotiated."""
-    with pqhttpd(pki) as s:
+    """The peer fetches / from PQChttpd. PQChttpd's own log says what was negotiated."""
+    with PQChttpd(pki) as s:
         rc, out, err = run(make_cmd(s.port), input=stdin, **kw)
         log = s.text()
     ok = MARK in out and SUITE in log and '"GET / HTTP/1.1" 200' in log
-    check(name + " client", ok, version, "exit %d\n%s\n%s\npqhttpd: %s" % (rc, out[-400:], err[-400:], log))
+    check(name + " client", ok, version, "exit %d\n%s\n%s\nPQChttpd: %s" % (rc, out[-400:], err[-400:], log))
 
 
 def peer_server(name, pki, make_cmd, version="", close_notify=True, cwd=None):
-    """pqget fetches / from the peer."""
+    """PQCurl fetches / from the peer."""
     with Server(name.replace(" ", "-"), make_cmd, cwd=cwd) as s:
         rc, out, err = run([A.client, "-v", "-m", "10", "-C", pki + "/ca.pem",
                             "https://localhost:%d/" % s.port])
         log = s.text()
     # The bssl tools end a body of undeclared length without a close_notify,
-    # which pqget must report as a possible truncation (exit 3).
+    # which PQCurl must report as a possible truncation (exit 3).
     want = 0 if close_notify else 3
     ok = rc == want and SUITE in err and "all ML-DSA-87; name localhost matches" in err \
         and re.search(r"^< HTTP/1\.[01] 200", err, re.M)
@@ -199,12 +199,12 @@ def bssl_tests(name, tool, prefix, pki):
 def wolfssl_tests(pki):
     d = os.path.abspath(A.wolfssl)
     # The example client asks for /index.html with HTTP/1.0, hence no peer_client().
-    with pqhttpd(pki) as s:
+    with PQChttpd(pki) as s:
         rc, out, err = run([d + "/examples/client/client", "-h", "localhost", "-p", str(s.port),
                             "-v", "4", "--pqc", "ML_KEM_1024", "-A", pki + "/ca.pem", "-m", "-g"], cwd=d)
         log = s.text()
     check("wolfssl client", rc == 0 and "HTTP/1.1 200 OK" in out and SUITE in log, "",
-          "exit %d\n%s\n%s\npqhttpd: %s" % (rc, out, err, log))
+          "exit %d\n%s\n%s\nPQChttpd: %s" % (rc, out, err, log))
     peer_server("wolfssl", pki, lambda port: [
         d + "/examples/server/server", "-p", str(port), "-v", "4", "--pqc", "ML_KEM_1024",
         "-c", pki + "/cert.pem", "-k", pki + "/key.pem", "-d", "-g"], cwd=d)
@@ -212,7 +212,7 @@ def wolfssl_tests(pki):
 
 def chrome_tests(pki):
     version = run([A.chrome, "--version"])[1].strip().splitlines()[-1]
-    policy = os.path.join(A.chrome_policy_dir, "pqhttpd-interop-test.json")
+    policy = os.path.join(A.chrome_policy_dir, "PQChttpd-interop-test.json")
     with open(pki + "/ca.pem") as f:
         ca = base64.b64encode(ssl.PEM_cert_to_DER_cert(f.read())).decode()
 
@@ -236,7 +236,7 @@ def chrome_tests(pki):
         del rules["CACertificates"]
         with open(policy, "w") as f:
             json.dump(rules, f)
-        with pqhttpd(pki) as s:
+        with PQChttpd(pki) as s:
             _, out, err = run(visit(s.port), timeout=60)
             log = s.text()
         check("chrome refuses an unknown CA", MARK not in out and "certificate unknown" in log, version,
@@ -260,7 +260,7 @@ def main():
     if not (A.go or A.rustls or A.boringssl or A.aws_lc or A.wolfssl or A.chrome):
         ap.error("name at least one peer")
     A.client, A.server = os.path.abspath(A.client), os.path.abspath(A.server)
-    TMP = tempfile.mkdtemp(prefix="pq-interop-")
+    TMP = tempfile.mkdtemp(prefix="PQC-interop-")
     os.chmod(TMP, 0o755)
     try:
         pki, www = os.path.join(TMP, "pki"), os.path.join(TMP, "www")

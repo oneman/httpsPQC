@@ -1,10 +1,10 @@
 // Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 // SPDX-License-Identifier: Apache-2.0
-// pqproxy web UI: animated sequence diagram + explanation card.
+// PQCproxy web UI: animated sequence diagram + explanation card.
 //
 // Everything on screen is a pure function of a "show clock" (seconds), so the
-// same code drives the live view and frame-exact video rendering (pqvideo.py
-// calls PQ.video() and PQ.renderAt(t) for every frame).
+// same code drives the live view and frame-exact video rendering (PQCvideo.py
+// calls PQC.video() and PQC.renderAt(t) for every frame).
 //
 // All text that came off the network (titles, certificate names, HTTP heads)
 // is inserted with textContent, never as HTML.
@@ -17,7 +17,7 @@
     cy: "#39E5FF", mg: "#FF4FD8", li: "#8DFF6A", rd: "#FF5A5A", yl: "#FFD34D",
     or: "#FF9A3D", vi: "#A98BFF",
   };
-  const BAR = { pq: C.mg, sig: C.yl, enc: C.vi, app: C.li, dim: "#4A557F", bad: C.rd };
+  const BAR = { PQC: C.mg, sig: C.yl, enc: C.vi, app: C.li, dim: "#4A557F", bad: C.rd };
   const TRAVEL = 1.25;            // seconds an arrow takes to draw (at 1x)
 
   // ------------------------------------------------------------------ state
@@ -198,8 +198,8 @@
     D.rowsG = sv("g", { "clip-path": "url(#rowsclip)" }, svg);
     D.actors = sv("g", {}, svg);
     const s = D.s;
-    const names = [["client", D.xC, C.cy, "Client", "pqget"], ["proxy", D.xP, C.tx, "pqproxy", "watches, can't decrypt"],
-                   ["server", D.xS, C.li, "Server", "pqhttpd"]];
+    const names = [["client", D.xC, C.cy, "Client", "PQCurl"], ["proxy", D.xP, C.tx, "PQCproxy", "watches, can't decrypt"],
+                   ["server", D.xS, C.li, "Server", "PQChttpd"]];
     for (const [k, x, col, nm, sub] of names) {
       const g = sv("g", {}, D.actors);
       actorIcon(g, k, x, D.ay, s, col);
@@ -399,7 +399,7 @@
     d.appendChild(el("p", { text: "Waiting for traffic." }));
     const p = el("p");
     p.append("Point a client at the proxy, for example ");
-    p.appendChild(el("code", { text: "pqget -C ca.pem https://localhost:9443/" }));
+    p.appendChild(el("code", { text: "PQCurl -C ca.pem https://localhost:9443/" }));
     p.append(", and every TLS record will appear here with an explanation.");
     d.appendChild(p);
     card.appendChild(d);
@@ -416,7 +416,7 @@
       add(b);
       add(el("h2", { class: "card-title", text: st.type === "open" ? "Connection opened" : "Connection closed" }));
       if (st.type === "open") {
-        add(el("div", { class: "card-size", text: e.client + " → pqproxy → " + e.server }));
+        add(el("div", { class: "card-size", text: e.client + " → PQCproxy → " + e.server }));
         const ex = el("div", { class: "explain" });
         ex.appendChild(el("p", { text: "The client opened a TCP connection to the proxy, and the proxy opened one to the server. From now on the proxy copies bytes both ways unchanged and explains each TLS record it sees." }));
         ex.appendChild(el("p", { text: e.keylog ? "A key log is loaded, so encrypted records will be decrypted (read-only) and explained in full." : "The proxy has no keys, just like any eavesdropper on the network. After the first two messages, all it can see are record sizes." }));
@@ -689,7 +689,7 @@
   }
 
   // ------------------------------------------------------------ video mode
-  // PQ.video({events, conn, segments:[{type:"step",id,start,dur}|{type:"overlay",...}],
+  // PQC.video({events, conn, segments:[{type:"step",id,start,dur}|{type:"overlay",...}],
   //           captions:[{start,end,text}], portrait})
   function overlayNode(seg) {
     const o = el("div", { style: "max-width:78%;text-align:center" });
@@ -761,7 +761,7 @@
     else cap.style.display = "none";
   }
 
-  window.PQ = {
+  window.PQC = {
     video(opts) {
       document.body.classList.add("video");
       if (opts.portrait) document.body.classList.add("portrait");
@@ -797,7 +797,7 @@
   wire();
   if (params.has("video")) {
     S.mode = "video";
-    window.PQ_READY = true;
+    window.PQC_READY = true;
     return;
   }
   if (location.protocol === "file:") {

@@ -2,13 +2,13 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
-End-to-end tests for what pqphphttpd adds to pqhttpd: running PHP.
+End-to-end tests for what PQCphphttpd adds to PQChttpd: running PHP.
 
-The rest of pqphphttpd is pqhttpd, so --common runs pqhttpd's own suite
+The rest of PQCphphttpd is PQChttpd, so --common runs PQChttpd's own suite
 (tests/run_tests.py) against it instead.
 
-usage: tests/run_php_tests.py --server ./pqphphttpd --openssl /path/to/openssl
-           [--client ./pqget] [--php /usr/bin/php-cgi] [--common [--quick]]
+usage: tests/run_php_tests.py --server ./PQCphphttpd --openssl /path/to/openssl
+           [--client ./PQCurl] [--php /usr/bin/php-cgi] [--common [--quick]]
 """
 import argparse
 import concurrent.futures
@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_tests as rt
 from run_tests import CNSA, check, hdr, status
 
-SERVER_HEADER = ("pqphphttpd/1.0 (Copyright 2026 Richards American Defense Company, "
+SERVER_HEADER = ("PQCphphttpd/1.0 (Copyright 2026 Richards American Defense Company, "
                  "Commercial and Government Entity (CAGE) Code 9MY38)")
 H = b"Host: localhost\r\n"
 CL = b"Connection: close\r\n"
@@ -62,8 +62,8 @@ PAGES = {
     "empty.php": "",
     "big.php": "<?php for ($i = 0; $i < 320; $i++) echo str_repeat(chr(65 + $i % 26), 65536);",
     "stream.php": "<?php echo 'first'; @ob_flush(); flush(); sleep(3); echo 'second';",
-    "hang.php": "<?php file_put_contents('/tmp/pqphp-pid-' . $_GET['id'], getmypid()); sleep(60);",
-    "tick.php": "<?php file_put_contents('/tmp/pqphp-pid-' . $_GET['id'], getmypid());"
+    "hang.php": "<?php file_put_contents('/tmp/PQCphp-pid-' . $_GET['id'], getmypid()); sleep(60);",
+    "tick.php": "<?php file_put_contents('/tmp/PQCphp-pid-' . $_GET['id'], getmypid());"
                 " for ($i = 0; $i < 300; $i++) { echo 'tick'; @ob_flush(); flush(); usleep(100000); }",
     "hangbody.php": "<?php echo str_repeat('y', 5000); @ob_flush(); flush(); sleep(60);",
     "die.php": "<?php echo str_repeat('z', 5000); @ob_flush(); flush(); posix_kill(getmypid(), 9);",
@@ -196,7 +196,7 @@ def page_tests(args, opts, c, www):
     if args.client:
         r = subprocess.run([args.client, "-C", os.path.join(opts.good, "ca.pem"),
                             "https://localhost:%d/info.php" % c.port], capture_output=True, timeout=30)
-        check("php: pqget fetches the phpinfo() page", r.returncode == 0 and b"<title>PHP " in r.stdout and
+        check("php: PQCurl fetches the phpinfo() page", r.returncode == 0 and b"<title>PHP " in r.stdout and
               r.stdout.rstrip().endswith(b"</html>"), r.stderr)
     for path, want, name in [
         (b"/long.php", b"long tag", "<?php"), (b"/echo.php", b"42", "<?="),
@@ -236,12 +236,12 @@ def env_tests(c):
             "PHP_SELF": "/server.php", "REQUEST_METHOD": "GET", "SERVER_PROTOCOL": "HTTP/1.1", "HTTPS": "on",
             "GATEWAY_INTERFACE": "CGI/1.1", "SERVER_NAME": "localhost", "SERVER_PORT": str(c.port),
             "REMOTE_ADDR": "127.0.0.1", "SERVER_ADDR": "127.0.0.1", "HTTP_X_TEST": "one, two",
-            "HTTP_COOKIE": "a=1; b=2", "HTTP_ACCEPT": "", "SERVER_SOFTWARE": "pqphphttpd/1.0"}
+            "HTTP_COOKIE": "a=1; b=2", "HTTP_ACCEPT": "", "SERVER_SOFTWARE": "PQCphphttpd/1.0"}
     check("env: CGI variables", all(e.get(k) == v for k, v in want.items()),
           repr({k: e.get(k) for k in want if e.get(k) != want[k]}))
     check("env: no HTTP_PROXY (httpoxy), no names with punctuation, no lengths",
           e and not [k for k in e if k in ("HTTP_PROXY", "HTTP_X.Y", "HTTP_CONTENT_LENGTH", "CONTENT_LENGTH", "CONTENT_TYPE")])
-    check("env: nothing of the server's own environment", e and not [k for k in e if "PQTEST" in k or k.startswith("LD_")],
+    check("env: nothing of the server's own environment", e and not [k for k in e if "PQCTEST" in k or k.startswith("LD_")],
           repr(sorted(e)))
     e = js(c.http(b"GET https://user.example:99/server.php?q HTTP/1.1\r\nHost: [::1]:8443\r\n" + CL + b"\r\n"))
     check("env: absolute-form target, IPv6 Host", e.get("REQUEST_URI") == "/server.php?q" and
@@ -395,7 +395,7 @@ def wait_for(cond, secs):
 
 
 def hang_pid(tag):
-    path = "/tmp/pqphp-pid-" + tag
+    path = "/tmp/PQCphp-pid-" + tag
     wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 0, 10)
     with open(path) as f:
         pid = int(f.read())
@@ -559,7 +559,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
     ap.add_argument("--openssl", required=True)
-    ap.add_argument("--client", help="pqget, to fetch the phpinfo() page with it too")
+    ap.add_argument("--client", help="PQCurl, to fetch the phpinfo() page with it too")
     ap.add_argument("--php", default="/usr/bin/php-cgi")
     ap.add_argument("--common", action="store_true", help="run tests/run_tests.py against this server")
     ap.add_argument("--quick", action="store_true", help="with --common: skip the ~60 s timeout tests")
@@ -571,12 +571,12 @@ def main():
         return
     args.server = os.path.abspath(args.server)
     args.client = args.client and os.path.abspath(args.client)
-    os.environ["PQTEST_SECRET"] = "x"
+    os.environ["PQCTEST_SECRET"] = "x"
 
     class O:
         pass
     opts = O()
-    opts.tmp = tempfile.mkdtemp(prefix="pqphphttpd-test-")
+    opts.tmp = tempfile.mkdtemp(prefix="PQCphphttpd-test-")
     os.chmod(opts.tmp, 0o755)
     try:
         opts.good, _ = rt.make_pkis(opts, args.openssl)

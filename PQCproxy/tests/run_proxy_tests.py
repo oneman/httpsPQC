@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-"""End-to-end tests for pqproxy against the real pqhttpd, pqget and openssl.
+"""End-to-end tests for PQCproxy against the real PQChttpd, PQCurl and openssl.
 
-    python3 pqproxy/tests/run_proxy_tests.py --client ./pqget --server ./pqhttpd \
+    python3 PQCproxy/tests/run_proxy_tests.py --client ./PQCurl --server ./PQChttpd \
         --openssl /opt/openssl-3.5/bin/openssl [--chromium PATH] [--voice-dir DIR]
 
-Decryption checks need an OpenSSL built with enable-sslkeylog (so pqget and
-pqhttpd honour SSLKEYLOGFILE); without it they are skipped and reported.
+Decryption checks need an OpenSSL built with enable-sslkeylog (so PQCurl and
+PQChttpd honour SSLKEYLOGFILE); without it they are skipped and reported.
 The browser and video checks need Playwright and ffmpeg; they are skipped,
 and reported, when those are missing.
 """
@@ -29,8 +29,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROXY_DIR = os.path.dirname(HERE)
 ROOT = os.path.dirname(PROXY_DIR)
-PROXY = os.path.join(PROXY_DIR, "pqproxy.py")
-VIDEO = os.path.join(PROXY_DIR, "pqvideo.py")
+PROXY = os.path.join(PROXY_DIR, "PQCproxy.py")
+VIDEO = os.path.join(PROXY_DIR, "PQCvideo.py")
 
 results = []
 skipped = []
@@ -78,7 +78,7 @@ class Server:
         self.log = open(os.path.join(TMP, "server-%d.log" % self.port), "w")
         self.p = subprocess.Popen(cmd, cwd=root, stderr=self.log, env=env)
         if not wait_port(self.port):
-            raise RuntimeError("pqhttpd didn't start")
+            raise RuntimeError("PQChttpd didn't start")
 
     def stop(self):
         self.p.terminate()
@@ -107,7 +107,7 @@ class Proxy:
             time.sleep(0.05)
         if want not in open(self.errlog).read():
             self.p.kill()
-            raise RuntimeError("pqproxy didn't start: " + open(self.errlog).read())
+            raise RuntimeError("PQCproxy didn't start: " + open(self.errlog).read())
 
     def events(self, settle=None, until=None, timeout=15):
         """Read the trace.  Waits until `until(events)` is true (or timeout)."""
@@ -151,7 +151,7 @@ def records(evs, conn=None):
     return out
 
 
-def pqget(*args, env=None, timeout=60):
+def PQCurl(*args, env=None, timeout=60):
     r = subprocess.run([A.client, "-C", os.path.join(TMP, "pki", "ca.pem")] + list(args),
                        capture_output=True, timeout=timeout, env=env)
     return r.returncode, r.stdout, r.stderr.decode(errors="replace")
@@ -174,8 +174,8 @@ HANDSHAKE_DECRYPTED = ["ClientHello", "ServerHello", "ChangeCipherSpec", "Encryp
 def test_relay_without_keys(srv):
     px = Proxy(srv.port)
     try:
-        rc, out, err = pqget("https://localhost:%d/hello.txt" % px.port)
-        check("no keylog: pqget through the proxy succeeds", rc == 0, err)
+        rc, out, err = PQCurl("https://localhost:%d/hello.txt" % px.port)
+        check("no keylog: PQCurl through the proxy succeeds", rc == 0, err)
         check("no keylog: body is byte-identical", out == open(os.path.join(TMP, "www", "hello.txt"), "rb").read())
         evs = px.events(until=closed())
         recs = records(evs)
@@ -184,7 +184,7 @@ def test_relay_without_keys(srv):
         check("no keylog: then request, response, two close records",
               t[9:] == ["Encrypted application data"] * 4, t[9:])
         ch = recs[0]
-        check("ClientHello from pqget passes every CNSA 2.0 check",
+        check("ClientHello from PQCurl passes every CNSA 2.0 check",
               len(ch["checks"]) == 5 and all(c["ok"] for c in ch["checks"]), ch["checks"])
         info = ch["messages"][0]["info"]
         check("ClientHello: one ML-KEM-1024 key share of 1568 bytes", info["shares"] == [[0x0202, 1568]], info["shares"])
@@ -218,9 +218,9 @@ def test_keylog(srv, label, client_env, server_env_srv=None):
         env = dict(os.environ)
         if client_env:
             env["SSLKEYLOGFILE"] = kl
-        rc, out, err = pqget("https://localhost:%d/hello.txt" % px.port, "https://localhost:%d/sub/" % px.port,
-                             env=env)
-        check("keylog (%s): pqget succeeds" % label, rc == 0, err)
+        rc, out, err = PQCurl("https://localhost:%d/hello.txt" % px.port, "https://localhost:%d/sub/" % px.port,
+                              env=env)
+        check("keylog (%s): PQCurl succeeds" % label, rc == 0, err)
         evs = px.events(until=closed())
         recs = records(evs)
         t = titles(recs)
@@ -261,10 +261,10 @@ def test_big_transfer(srv):
         out = os.path.join(TMP, "big.out")
         env = dict(os.environ, SSLKEYLOGFILE=kl)
         t0 = time.time()
-        rc, _, err = pqget("-o", out, "https://localhost:%d/big.bin" % px.port, env=env, timeout=120)
+        rc, _, err = PQCurl("-o", out, "https://localhost:%d/big.bin" % px.port, env=env, timeout=120)
         dt = time.time() - t0
         src = os.path.join(TMP, "www", "big.bin")
-        check("16 MB through the proxy: pqget succeeds", rc == 0, err)
+        check("16 MB through the proxy: PQCurl succeeds", rc == 0, err)
         check("16 MB through the proxy: SHA-256 identical",
               rc == 0 and hashlib.sha256(open(out, "rb").read()).digest() == hashlib.sha256(open(src, "rb").read()).digest())
         evs = px.events(until=closed())
@@ -285,7 +285,7 @@ def test_concurrency(srv):
     px = Proxy(srv.port)
     try:
         def one(i):
-            return pqget("https://localhost:%d/hello.txt" % px.port)
+            return PQCurl("https://localhost:%d/hello.txt" % px.port)
         with concurrent.futures.ThreadPoolExecutor(20) as ex:
             res = list(ex.map(one, range(30)))
         check("30 parallel clients through the proxy all succeed", all(r[0] == 0 for r in res),
@@ -323,7 +323,7 @@ def s_client(port, *extra, data=b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\n
 def test_s_client(srv):
     px = Proxy(srv.port)
     try:
-        # hybrid first, ML-KEM-1024 second: pqhttpd must answer with HelloRetryRequest
+        # hybrid first, ML-KEM-1024 second: PQChttpd must answer with HelloRetryRequest
         rc, out, err = s_client(px.port, "-groups", "X25519MLKEM768:MLKEM1024", "-tls1_3")
         check("s_client hybrid-first: the request still succeeds through the proxy", b"200 OK" in out, err)
         evs = px.events(until=closed())
@@ -369,15 +369,15 @@ def test_s_client(srv):
 def test_server_side_keylog(srv_root):
     kl = os.path.join(TMP, "keys-server.txt")
     open(kl, "w").close()
-    os.chmod(kl, 0o666)          # pqhttpd may run as nobody
+    os.chmod(kl, 0o666)          # PQChttpd may run as nobody
     env = dict(os.environ, SSLKEYLOGFILE=kl)
     srv = Server(srv_root, env=env)
     px = Proxy(srv.port, keylog=kl)
     try:
-        rc, _, err = pqget("https://localhost:%d/hello.txt" % px.port)
+        rc, _, err = PQCurl("https://localhost:%d/hello.txt" % px.port)
         evs = px.events(until=closed())
         t = titles(records(evs))
-        check("key log written by pqhttpd (server side) also decrypts everything",
+        check("key log written by PQChttpd (server side) also decrypts everything",
               rc == 0 and t[:9] == HANDSHAKE_DECRYPTED and t[9] == "HTTP request: GET /hello.txt HTTP/1.1", t)
     finally:
         px.stop()
@@ -391,8 +391,8 @@ def test_wrong_keylog(srv):
         f.write("SERVER_HANDSHAKE_TRAFFIC_SECRET %s %s\n" % ("00" * 32, "11" * 48))
     px = Proxy(srv.port, keylog=kl, hold=0.5)
     try:
-        rc, _, err = pqget("https://localhost:%d/hello.txt" % px.port)
-        check("unrelated key log: pqget still succeeds (proxy never blocks traffic)", rc == 0, err)
+        rc, _, err = PQCurl("https://localhost:%d/hello.txt" % px.port)
+        check("unrelated key log: PQCurl still succeeds (proxy never blocks traffic)", rc == 0, err)
         evs = px.events(until=closed())
         t = titles(records(evs))
         check("unrelated key log: records explained by inference after the hold time", t[:9] == HANDSHAKE_INFERRED, t)
@@ -432,7 +432,7 @@ def test_not_tls(srv):
         t = titles(records(evs))
         check("plain HTTP to the proxy: explained as 'Not TLS', relay keeps working",
               t and t[0] == "Not TLS", t)
-        rc, _, _ = pqget("https://localhost:%d/hello.txt" % px.port)
+        rc, _, _ = PQCurl("https://localhost:%d/hello.txt" % px.port)
         check("proxy still serves TLS clients after junk", rc == 0)
     finally:
         px.stop()
@@ -450,7 +450,7 @@ def test_half_close_and_abort(srv):
         evs = px.events(until=closed())
         t = titles(records(evs))
         check("truncated record at close is reported as incomplete", "Incomplete record" in t, t)
-        rc, _, _ = pqget("https://localhost:%d/hello.txt" % px.port)
+        rc, _, _ = PQCurl("https://localhost:%d/hello.txt" % px.port)
         check("proxy still works after an aborted connection", rc == 0)
     finally:
         px.stop()
@@ -459,7 +459,7 @@ def test_half_close_and_abort(srv):
 def test_ui_server(srv):
     px = Proxy(srv.port)
     try:
-        pqget("https://localhost:%d/hello.txt" % px.port)
+        PQCurl("https://localhost:%d/hello.txt" % px.port)
         px.events(until=closed())
 
         def get(path, host=None, method="GET"):
@@ -480,7 +480,7 @@ def test_ui_server(srv):
         check("UI: foreign Host header refused (DNS rebinding)", st == 403)
         st, _, _ = get("/", host="localhost:%d" % px.ui_port)
         check("UI: localhost Host accepted", st == 200)
-        st, _, _ = get("/../pqproxy.py")
+        st, _, _ = get("/../PQCproxy.py")
         check("UI: no file access outside the UI files", st == 404)
         st, _, _ = get("/", method="POST")
         check("UI: POST refused", st == 405)
@@ -518,11 +518,11 @@ def test_browser(srv):
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
             pg.goto("http://127.0.0.1:%d/" % px.ui_port)
             pg.wait_for_function("document.getElementById('status').textContent === 'live'")
-            pqget("https://localhost:%d/hello.txt" % px.port, env=dict(os.environ, SSLKEYLOGFILE=kl))
+            PQCurl("https://localhost:%d/hello.txt" % px.port, env=dict(os.environ, SSLKEYLOGFILE=kl))
             n = len(px.events(until=closed()))
             n_steps = len([e for e in px.events() if e["type"] != "update"])
-            pg.wait_for_function("PQ.state().steps === %d" % n_steps, timeout=10000)
-            check("browser: all events arrive live", pg.evaluate("PQ.state().steps") == n_steps, n)
+            pg.wait_for_function("PQC.state().steps === %d" % n_steps, timeout=10000)
+            check("browser: all events arrive live", pg.evaluate("PQC.state().steps") == n_steps, n)
             pg.keyboard.press("Home")
             for _ in range(5):
                 pg.keyboard.press("ArrowRight")
@@ -566,10 +566,10 @@ def test_ui_escapes_hostile_text():
             b = pw.chromium.launch(**({"executable_path": A.chromium} if A.chromium else {}))
             pg = b.new_page()
             pg.goto("http://127.0.0.1:%d/" % port)
-            pg.wait_for_function("PQ.state().steps === 2")
+            pg.wait_for_function("PQC.state().steps === 2")
             pg.keyboard.press("End")
             pg.wait_for_timeout(2500)
-            check("replay mode serves a saved trace", pg.evaluate("PQ.state().steps") == 2)
+            check("replay mode serves a saved trace", pg.evaluate("PQC.state().steps") == 2)
             check("UI: hostile titles/fields are shown as text, never run",
                   pg.evaluate("window.PWNED === undefined") and pg.locator("#card img").count() == 0
                   and evil in pg.inner_text("#card"))
@@ -591,20 +591,20 @@ def test_video():
             trace = t
             break
     if trace is None:
-        skip("pqvideo", "no decrypted trace (needs enable-sslkeylog OpenSSL)")
+        skip("PQCvideo", "no decrypted trace (needs enable-sslkeylog OpenSSL)")
         return
     r = subprocess.run([sys.executable, VIDEO, trace, "--script-only"], capture_output=True, text=True)
     s = r.stdout
-    check("pqvideo --script-only narrates the real numbers",
+    check("PQCvideo --script-only narrates the real numbers",
           r.returncode == 0 and "1,568-byte ML-KEM-1024 public key" in s and "4,627" in s
           and "Code's on GitHub" in s, r.stderr[-300:] + s[:300])
     try:
         import playwright  # noqa: F401
     except ImportError:
-        skip("pqvideo renders an mp4", "playwright not installed")
+        skip("PQCvideo renders an mp4", "playwright not installed")
         return
     if not shutil.which("ffmpeg"):
-        skip("pqvideo renders an mp4", "ffmpeg not installed")
+        skip("PQCvideo renders an mp4", "ffmpeg not installed")
         return
     out = os.path.join(TMP, "v.mp4")
     cmd = [sys.executable, VIDEO, trace, "-o", out, "--max-seconds", "12", "--jobs", "2"]
@@ -613,23 +613,23 @@ def test_video():
     if A.voice_dir:
         cmd += ["--voice-dir", A.voice_dir]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-    check("pqvideo renders an mp4", r.returncode == 0 and os.path.exists(out), r.stderr[-500:])
+    check("PQCvideo renders an mp4", r.returncode == 0 and os.path.exists(out), r.stderr[-500:])
     if r.returncode == 0:
         pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
                              "-show_entries", "format=duration", "-of", "json", out],
                             capture_output=True, text=True)
         j = json.loads(pr.stdout)
         v = [s for s in j["streams"] if s["codec_name"] == "h264"]
-        check("pqvideo: 1920x1080 H.264, 12 s", v and v[0]["width"] == 1920 and v[0]["height"] == 1080
+        check("PQCvideo: 1920x1080 H.264, 12 s", v and v[0]["width"] == 1920 and v[0]["height"] == 1080
               and abs(float(j["format"]["duration"]) - 12) < 0.2, j)
-        check("pqvideo: writes captions (.srt)", os.path.getsize(out[:-4] + ".srt") > 0)
+        check("PQCvideo: writes captions (.srt)", os.path.getsize(out[:-4] + ".srt") > 0)
 
 
 # ----------------------------------------------------------------------------
 
 def setup():
     global TMP
-    TMP = tempfile.mkdtemp(prefix="pqproxy-test-")
+    TMP = tempfile.mkdtemp(prefix="PQCproxy-test-")
     os.chmod(TMP, 0o755)
     pki = os.path.join(TMP, "pki")
     os.mkdir(pki)
@@ -657,7 +657,7 @@ def keylog_supported():
     srv = Server(os.path.join(TMP, "www"))
     try:
         kl = os.path.join(TMP, "probe-keys.txt")
-        pqget("https://localhost:%d/hello.txt" % srv.port, env=dict(os.environ, SSLKEYLOGFILE=kl))
+        PQCurl("https://localhost:%d/hello.txt" % srv.port, env=dict(os.environ, SSLKEYLOGFILE=kl))
         return os.path.exists(kl) and "CLIENT_TRAFFIC_SECRET_0" in open(kl).read()
     finally:
         srv.stop()
@@ -669,7 +669,7 @@ def main():
     ap.add_argument("--client", required=True)
     ap.add_argument("--server", required=True)
     ap.add_argument("--openssl", required=True)
-    ap.add_argument("--chromium", default=os.environ.get("PQVIDEO_CHROMIUM"))
+    ap.add_argument("--chromium", default=os.environ.get("PQCVIDEO_CHROMIUM"))
     ap.add_argument("--voice-dir", default=os.environ.get("KOKORO_DIR"))
     ap.add_argument("--keep", action="store_true", help="keep the temp dir")
     A = ap.parse_args()

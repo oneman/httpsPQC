@@ -1,8 +1,8 @@
 /* Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
  * SPDX-License-Identifier: Apache-2.0 */
 /*
- * pqget - HTTP/1.1 client for Linux over TLS 1.3 restricted to the NSA
- *         CNSA 2.0 suite; the counterpart of pqhttpd.
+ * PQCurl - HTTP/1.1 client for Linux over TLS 1.3 restricted to the NSA
+ *          CNSA 2.0 suite; the counterpart of PQChttpd.
  *
  *   protocol          TLS 1.3 only
  *   cipher suite      TLS_AES_256_GCM_SHA384 only
@@ -66,7 +66,7 @@
 /* Policy and limits                                                         */
 /* ------------------------------------------------------------------------ */
 
-#define CLIENT_NAME         "pqget/1.0"
+#define CLIENT_NAME         "PQCurl/1.0"
 
 #define CNSA_CIPHERSUITE    "TLS_AES_256_GCM_SHA384"
 #define CNSA_GROUP          "MLKEM1024"
@@ -931,7 +931,7 @@ static int ssl_rawread(struct conn *c, char *b, size_t n)
     return -2;
 }
 
-#ifdef PQGET_NO_MAIN
+#ifdef PQCURL_NO_MAIN
 /* In-memory source: the whole buffer, then a clean close_notify EOF. */
 static int mem_rawread(struct conn *c, char *b, size_t n)
 {
@@ -1847,7 +1847,7 @@ static bool valid_extra_header(const char *h)
 static void usage(void)
 {
     fprintf(stderr,
-        "usage: pqget [options] URL...\n"
+        "usage: PQCurl [options] URL...\n"
         "Fetches https:// URLs over HTTP/1.1 on TLS 1.3 restricted to the CNSA 2.0\n"
         "suite (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-384) and writes the\n"
         "response bodies to standard output.\n\n"
@@ -1890,7 +1890,7 @@ static int enable_fips(void)
     return 0;
 }
 
-#ifndef PQGET_NO_MAIN
+#ifndef PQCURL_NO_MAIN
 int main(int argc, char **argv)
 {
     struct sink out = { -1, false, 0 };
@@ -1911,11 +1911,11 @@ int main(int argc, char **argv)
         case 'v': g_opt.verbose = true; break;
         case 'H':
             if (g_opt.nextra == MAX_EXTRA_HEADERS) {
-                fprintf(stderr, "pqget: at most %d -H options\n", MAX_EXTRA_HEADERS);
+                fprintf(stderr, "PQCurl: at most %d -H options\n", MAX_EXTRA_HEADERS);
                 return EX_LOCAL;
             }
             if (!valid_extra_header(optarg)) {
-                fprintf(stderr, "pqget: invalid or reserved header field: -H '%s'\n", optarg);
+                fprintf(stderr, "PQCurl: invalid or reserved header field: -H '%s'\n", optarg);
                 return EX_LOCAL;
             }
             g_opt.extra[g_opt.nextra++] = optarg;
@@ -1927,7 +1927,7 @@ int main(int argc, char **argv)
             errno = 0;
             v = strtol(optarg, &end, 10);
             if (errno != 0 || *end != '\0' || v < 1 || v > 3600) {
-                fprintf(stderr, "pqget: -m must be between 1 and 3600 seconds\n");
+                fprintf(stderr, "PQCurl: -m must be between 1 and 3600 seconds\n");
                 return EX_LOCAL;
             }
             g_opt.timeout = (int)v;
@@ -1944,25 +1944,25 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
 
     if (OPENSSL_init_ssl(OPENSSL_INIT_LOAD_CONFIG, NULL) != 1) {
-        fprintf(stderr, "pqget: OpenSSL initialisation failed\n");
+        fprintf(stderr, "PQCurl: OpenSSL initialisation failed\n");
         return EX_LOCAL;
     }
     if (OpenSSL_version_num() < 0x30500000L) {
-        fprintf(stderr, "pqget: runtime OpenSSL is %s; 3.5 or newer is required\n",
+        fprintf(stderr, "PQCurl: runtime OpenSSL is %s; 3.5 or newer is required\n",
                 OpenSSL_version(OPENSSL_VERSION));
         return EX_LOCAL;
     }
     if (g_opt.fips && enable_fips() < 0) {
-        fprintf(stderr, "pqget: %s\n", g_err);
+        fprintf(stderr, "PQCurl: %s\n", g_err);
         return EX_LOCAL;
     }
     ctx = make_ctx();
     if (ctx == NULL) {
-        fprintf(stderr, "pqget: %s\n", g_err);
+        fprintf(stderr, "PQCurl: %s\n", g_err);
         return EX_LOCAL;
     }
     if (open_output(&out) < 0) {
-        fprintf(stderr, "pqget: %s\n", g_err);
+        fprintf(stderr, "PQCurl: %s\n", g_err);
         SSL_CTX_free(ctx);
         return EX_LOCAL;
     }
@@ -1975,8 +1975,8 @@ int main(int argc, char **argv)
     if (close_output(&out, rc == EX_OK) < 0 && rc == EX_OK)
         rc = EX_LOCAL;
     if (rc != EX_OK)
-        fprintf(stderr, "pqget: %s\n", g_err);
+        fprintf(stderr, "PQCurl: %s\n", g_err);
     SSL_CTX_free(ctx);
     return rc;
 }
-#endif /* PQGET_NO_MAIN */
+#endif /* PQCURL_NO_MAIN */

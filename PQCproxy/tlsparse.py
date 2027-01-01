@@ -1,6 +1,6 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
-"""TLS record and handshake parser for pqproxy.
+"""TLS record and handshake parser for PQCproxy.
 
 Turns the two byte streams of one TCP connection into a list of plain
 language "record" events.  It never raises on hostile input: anything it
@@ -67,7 +67,7 @@ GROUP_SHARE_SIZES = {
     0x0202: (1568, 1568), 0x11EC: (1216, 1120), 0x11EB: (1249, 1153),
     0x11ED: (1665, 1665),
 }
-PQ_GROUPS = {0x0200, 0x0201, 0x0202}
+PQC_GROUPS = {0x0200, 0x0201, 0x0202}
 HYBRID_GROUPS = {0x11EB, 0x11EC, 0x11ED}
 
 SIGALGS = {
@@ -84,7 +84,7 @@ SIGALGS = {
     0x081C: "ecdsa_brainpoolP512r1tls13_sha512",
     0x0904: "ML-DSA-44", 0x0905: "ML-DSA-65", 0x0906: "ML-DSA-87",
 }
-PQ_SIGALGS = {0x0904, 0x0905, 0x0906}
+PQC_SIGALGS = {0x0904, 0x0905, 0x0906}
 
 EXTENSIONS = {
     0: "server_name", 1: "max_fragment_length", 5: "status_request",
@@ -128,7 +128,7 @@ ALERT_HELP = {
     "certificate_expired": "the certificate is outside its validity period.",
     "decrypt_error": "a signature or Finished check failed: someone tampered, or the keys don't match.",
     "bad_record_mac": "a record failed AES-GCM authentication: it was altered in transit.",
-    "no_application_protocol": "no common ALPN protocol (pqhttpd only speaks http/1.1).",
+    "no_application_protocol": "no common ALPN protocol (PQChttpd only speaks http/1.1).",
     "illegal_parameter": "a field had a value the protocol forbids.",
     "missing_extension": "a mandatory TLS 1.3 extension was absent.",
     "decode_error": "a message could not be parsed.",
@@ -155,7 +155,7 @@ OIDS = {
     "2.5.29.17": "subjectAltName", "2.5.29.19": "basicConstraints",
     "2.5.29.15": "keyUsage", "2.5.29.37": "extKeyUsage",
 }
-PQ_SIG_OIDS = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
+PQC_SIG_OIDS = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
 
 MAX_PLAINTEXT = 1 << 14
 MAX_CIPHERTEXT = (1 << 14) + 256
@@ -462,7 +462,7 @@ def parse_client_hello(body):
                 g = lr.u16()
                 ks = lr.vec(2)
                 shares.append((g, len(ks)))
-        kind = "pq" if et == 51 else "dim"
+        kind = "PQC" if et == 51 else "dim"
         bars.append((en, 4 + len(data), kind))
     info.update(groups=groups, shares=shares, sigalgs=sigalgs, versions=versions,
                 alpn=alpn, sni=sni, extensions=ext_names)
@@ -507,11 +507,11 @@ def parse_client_hello(body):
                        + "; ".join(share_txt) + ".")
     if all(c["ok"] for c in checks):
         explain.append("Every option on offer is CNSA 2.0: TLS 1.3, AES-256-GCM with SHA-384, ML-KEM-1024 "
-                       "and ML-DSA-87, with no classical or hybrid fallback. This is what pqget sends.")
+                       "and ML-DSA-87, with no classical or hybrid fallback. This is what PQCurl sends.")
     else:
         bad = [c["label"] for c in checks if not c["ok"]]
         explain.append("This client also offers non-CNSA options (fails: %s). A CNSA 2.0 server such as "
-                       "pqhttpd ignores them and only accepts ML-KEM-1024 and ML-DSA-87." % ", ".join(bad))
+                       "PQChttpd ignores them and only accepts ML-KEM-1024 and ML-DSA-87." % ", ".join(bad))
     if sni:
         explain.append("The server name (%s) is visible to anyone on the path." % sni)
     compare = [{"label": "a classical X25519 key share", "bytes": 32}] if shares else []
@@ -560,7 +560,7 @@ def parse_server_hello(body):
     ]
     bars = [("random", 32, "dim"), ("cipher suite", 2, "dim")]
     for et, data in exts:
-        bars.append((name_of(EXTENSIONS, et), 4 + len(data), "pq" if et == 51 else "dim"))
+        bars.append((name_of(EXTENSIONS, et), 4 + len(data), "PQC" if et == 51 else "dim"))
     if hrr:
         explain = [
             "HelloRetryRequest: the server can't use the key share the client guessed, so it asks the "
@@ -638,8 +638,8 @@ def parse_certificate(body):
             fields.append(("  names", ", ".join(c["san"])))
         other = c["der_bytes"] - c["key_bytes"] - c["sig_bytes"]
         tag = "cert %d " % (i + 1) if len(certs) > 1 else ""
-        bars += [(tag + "public key", c["key_bytes"], "pq" if c["key_alg"] in PQ_SIG_OIDS else "bad"),
-                 (tag + "signature", c["sig_bytes"], "sig" if c["sig_alg"] in PQ_SIG_OIDS else "bad"),
+        bars += [(tag + "public key", c["key_bytes"], "PQC" if c["key_alg"] in PQC_SIG_OIDS else "bad"),
+                 (tag + "signature", c["sig_bytes"], "sig" if c["sig_alg"] in PQC_SIG_OIDS else "bad"),
                  (tag + "names, dates, extensions", max(0, other), "dim")]
         checks.append(_check(c["key_alg"] == "ML-DSA-87" and c["sig_alg"] == "ML-DSA-87",
                              "%s is ML-DSA-87" % role, "%s key, %s signature" % (c["key_alg"], c["sig_alg"])))
@@ -655,10 +655,10 @@ def parse_certificate(body):
                        "ML-DSA-87 (4,627-byte signatures). ML-DSA (FIPS 204) is a lattice signature at "
                        "NIST security category 5. An RSA-2048 key is 256 bytes and an ECDSA P-384 "
                        "signature about 100: post-quantum authentication is what makes this message big.")
-        explain.append("pqget insists that every certificate up to and including the root is ML-DSA-87. "
+        explain.append("PQCurl insists that every certificate up to and including the root is ML-DSA-87. "
                        "Stock OpenSSL would accept an ML-DSA-87 leaf signed by a classical CA.")
     elif certs:
-        explain.append("Not every certificate here is ML-DSA-87, so pqget would refuse this chain.")
+        explain.append("Not every certificate here is ML-DSA-87, so PQCurl would refuse this chain.")
     if ctx:
         explain.append("It has a certificate_request_context, so this answers a CertificateRequest.")
     return {"name": "Certificate", "fields": fields, "bars": bars, "checks": checks,
@@ -679,7 +679,7 @@ def parse_certificate_verify(body):
     if alg == 0x0906:
         explain.append("An ML-DSA-87 signature is always %s." % fmt_bytes(4627))
     return {"name": "CertificateVerify", "fields": fields,
-            "bars": [("signature", len(sig), "sig" if alg in PQ_SIGALGS else "bad")],
+            "bars": [("signature", len(sig), "sig" if alg in PQC_SIGALGS else "bad")],
             "checks": [_check(alg == 0x0906, "ML-DSA-87 signature", name_of(SIGALGS, alg))],
             "compare": [{"label": "a classical ECDSA P-384 signature (at most)", "bytes": 104}],
             "explain": explain, "info": {"sigalg": alg, "sig_len": len(sig)}}
@@ -712,7 +712,7 @@ def parse_key_update(body):
 
 def parse_new_session_ticket(body):
     return {"name": "NewSessionTicket", "fields": [("Size", fmt_bytes(len(body)))],
-            "explain": ["A resumption ticket. pqhttpd never sends these: CNSA 2.0 forbids "
+            "explain": ["A resumption ticket. PQChttpd never sends these: CNSA 2.0 forbids "
                         "resumption and 0-RTT, so every connection does a full ML-KEM-1024 "
                         "key exchange."],
             "info": {}, "bars": [],
@@ -1109,7 +1109,7 @@ class Connection:
                     "certificate chain (each certificate carries a 2,592-byte public key and a "
                     "4,627-byte signature), CertificateVerify (a fresh 4,627-byte ML-DSA-87 signature) "
                     "and Finished. That is why it is so large.",
-                    "Run pqproxy with --keylog to see inside."]
+                    "Run PQCproxy with --keylog to see inside."]
                 rec["bars"] = [{"label": "encrypted handshake", "bytes": n, "kind": "enc"}]
             else:
                 rec["kind"] = "handshake"

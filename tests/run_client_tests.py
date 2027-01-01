@@ -2,15 +2,15 @@
 # Copyright 2026 Richards American Defense Company, Commercial and Government Entity (CAGE) Code 9MY38
 # SPDX-License-Identifier: Apache-2.0
 """
-End-to-end tests for pqget, the CNSA 2.0 HTTP/1.1 client.
+End-to-end tests for PQCurl, the CNSA 2.0 HTTP/1.1 client.
 
 Three kinds of peer:
-  * pqhttpd (the real server),
+  * PQChttpd (the real server),
   * `openssl s_server` configured to break one CNSA 2.0 rule at a time
     (an independent implementation, so the policy is not tested against itself),
   * tests/mock_server, which answers with canned, often malformed, bytes.
 
-usage: tests/run_client_tests.py --client ./pqget --server ./pqhttpd \
+usage: tests/run_client_tests.py --client ./PQCurl --server ./PQChttpd \
            --mock ./mock_server --openssl /path/to/openssl [--fips-conf FILE]
 """
 import argparse
@@ -49,7 +49,7 @@ def free_port():
     return p
 
 
-def pqget(*args, timeout=60, env=None, cwd=None):
+def PQCurl(*args, timeout=60, env=None, cwd=None):
     r = subprocess.run([A.client] + list(args), capture_output=True, timeout=timeout, env=env, cwd=cwd)
     return r.returncode, r.stdout, r.stderr.decode(errors="replace")
 
@@ -141,7 +141,7 @@ class Proc:
             return f.read()
 
 
-def start_pqhttpd(www, good):
+def start_PQChttpd(www, good):
     port = free_port()
     cmd = [A.server, "-c", os.path.join(good, "cert.pem"), "-k", os.path.join(good, "key.pem"),
            "-p", str(port), "-b", "127.0.0.1", "-l"]
@@ -156,7 +156,7 @@ def start_pqhttpd(www, good):
             return s
         except OSError:
             time.sleep(0.05)
-    raise SystemExit("pqhttpd did not start:\n" + s.text())
+    raise SystemExit("PQChttpd did not start:\n" + s.text())
 
 
 def start_s_server(cert, key, *extra, bind_all=False):
@@ -204,7 +204,7 @@ def reqs(m):
 
 def usage_tests(good):
     ca = os.path.join(good, "ca.pem")
-    rc, _, _ = pqget()
+    rc, _, _ = PQCurl()
     check("usage: no URL -> 1", rc == EX_LOCAL)
     for url, name in [
         ("http://localhost/", "plaintext http:// refused"),
@@ -219,7 +219,7 @@ def usage_tests(good):
         ("https://[zz::1]/", "invalid IPv6 literal refused"),
         ("https:///path", "empty host refused"),
     ]:
-        rc, out, err = pqget("-C", ca, url)
+        rc, out, err = PQCurl("-C", ca, url)
         check("usage: %s -> 1" % name, rc == EX_LOCAL and out == b"", (rc, err))
     for h, name in [
         ("X-A: 1\r\nInjected: 1", "CRLF injection in -H"),
@@ -229,85 +229,85 @@ def usage_tests(good):
         ("Bad Name: x", "-H with space in name"),
         ("NoColon", "-H without colon"),
     ]:
-        rc, _, err = pqget("-C", ca, "-H", h, "https://localhost:1/")
+        rc, _, err = PQCurl("-C", ca, "-H", h, "https://localhost:1/")
         check("usage: refuses %s -> 1" % name, rc == EX_LOCAL, (rc, err))
-    rc, _, _ = pqget("-m", "0", "https://localhost:1/")
+    rc, _, _ = PQCurl("-m", "0", "https://localhost:1/")
     check("usage: -m 0 refused", rc == EX_LOCAL)
-    rc, _, err = pqget("-C", "/nonexistent.pem", "https://localhost:1/")
+    rc, _, err = PQCurl("-C", "/nonexistent.pem", "https://localhost:1/")
     check("usage: unreadable CA file -> 1", rc == EX_LOCAL and "trust anchors" in err, err)
-    rc, _, err = pqget("-C", ca, "https://localhost:%d/" % free_port())
+    rc, _, err = PQCurl("-C", ca, "https://localhost:%d/" % free_port())
     check("usage: connection refused -> 2", rc == EX_CONN and "cannot connect" in err, err)
 
 
-def pqhttpd_tests(www, good, other):
+def PQChttpd_tests(www, good, other):
     ca = os.path.join(good, "ca.pem")
-    srv = start_pqhttpd(www, good)
+    srv = start_PQChttpd(www, good)
     base = "https://localhost:%d" % srv.port
     try:
-        rc, out, err = pqget("-C", ca, base + "/hello.txt")
-        check("pqhttpd: GET file", rc == 0 and out == b"hello world\n", (rc, err))
-        rc, out, _ = pqget("-C", ca, "-i", base + "/hello.txt")
-        check("pqhttpd: -i prints head then body",
+        rc, out, err = PQCurl("-C", ca, base + "/hello.txt")
+        check("PQChttpd: GET file", rc == 0 and out == b"hello world\n", (rc, err))
+        rc, out, _ = PQCurl("-C", ca, "-i", base + "/hello.txt")
+        check("PQChttpd: -i prints head then body",
               rc == 0 and out.startswith(b"HTTP/1.1 200 OK\r\n") and out.endswith(b"\r\n\r\nhello world\n"))
         t = time.time()
-        rc, out, _ = pqget("-C", ca, "-I", base + "/big.bin")
-        check("pqhttpd: -I sends HEAD, prints head, no body, no wait",
+        rc, out, _ = PQCurl("-C", ca, "-I", base + "/big.bin")
+        check("PQChttpd: -I sends HEAD, prints head, no body, no wait",
               rc == 0 and out.startswith(b"HTTP/1.1 200 OK") and out.endswith(b"\r\n\r\n")
               and b"Content-Length: 20971520" in out and time.time() - t < 5)
-        rc, out, err = pqget("-C", ca, base + "/nope")
-        check("pqhttpd: 404 without -f -> 0 and body", rc == 0 and out == b"404 Not Found\n", (rc, err))
-        rc, out, err = pqget("-C", ca, "-f", base + "/nope")
-        check("pqhttpd: 404 with -f -> 4, no output", rc == EX_HTTP and out == b"" and "404" in err, (rc, err))
-        rc, out, _ = pqget("-C", ca, base + "/sub")
-        check("pqhttpd: redirect not followed without -L", rc == 0 and out == b"301 Moved Permanently\n")
-        rc, out, _ = pqget("-C", ca, "-L", base + "/sub")
-        check("pqhttpd: -L follows to the listing", rc == 0 and b'href="a.txt"' in out)
-        rc, out, err = pqget("-C", ca, base + "/space name.txt", base + "/café.txt",
-                             base + "/hello.txt#fragment")
-        check("pqhttpd: space and UTF-8 in URL are percent-encoded, fragment dropped",
+        rc, out, err = PQCurl("-C", ca, base + "/nope")
+        check("PQChttpd: 404 without -f -> 0 and body", rc == 0 and out == b"404 Not Found\n", (rc, err))
+        rc, out, err = PQCurl("-C", ca, "-f", base + "/nope")
+        check("PQChttpd: 404 with -f -> 4, no output", rc == EX_HTTP and out == b"" and "404" in err, (rc, err))
+        rc, out, _ = PQCurl("-C", ca, base + "/sub")
+        check("PQChttpd: redirect not followed without -L", rc == 0 and out == b"301 Moved Permanently\n")
+        rc, out, _ = PQCurl("-C", ca, "-L", base + "/sub")
+        check("PQChttpd: -L follows to the listing", rc == 0 and b'href="a.txt"' in out)
+        rc, out, err = PQCurl("-C", ca, base + "/space name.txt", base + "/café.txt",
+                              base + "/hello.txt#fragment")
+        check("PQChttpd: space and UTF-8 in URL are percent-encoded, fragment dropped",
               rc == 0 and out == b"s\nu\nhello world\n", (rc, out, err))
-        rc, out, err = pqget("-C", ca, "https://127.0.0.1:%d/hello.txt" % srv.port)
-        check("pqhttpd: IP-literal URL verified against IP SAN", rc == 0 and out == b"hello world\n", err)
+        rc, out, err = PQCurl("-C", ca, "https://127.0.0.1:%d/hello.txt" % srv.port)
+        check("PQChttpd: IP-literal URL verified against IP SAN", rc == 0 and out == b"hello world\n", err)
 
         before = srv.text().count("TLSv1.3")
-        rc, out, _ = pqget("-C", ca, base + "/hello.txt", base + "/sub/a.txt", base + "/hello.txt")
+        rc, out, _ = PQCurl("-C", ca, base + "/hello.txt", base + "/sub/a.txt", base + "/hello.txt")
         time.sleep(0.3)
         log = srv.text()
-        check("pqhttpd: 3 URLs on one keep-alive connection (one handshake)",
+        check("PQChttpd: 3 URLs on one keep-alive connection (one handshake)",
               rc == 0 and out == b"hello world\na\nhello world\n" and log.count("TLSv1.3") - before == 1)
 
-        rc, out, err = pqget("-v", "-C", ca, base + "/hello.txt")
-        check("pqhttpd: -v reports CNSA parameters on stderr only",
+        rc, out, err = PQCurl("-v", "-C", ca, base + "/hello.txt")
+        check("PQChttpd: -v reports CNSA parameters on stderr only",
               rc == 0 and out == b"hello world\n" and "MLKEM1024" in err and "TLS_AES_256_GCM_SHA384" in err
               and "all ML-DSA-87" in err and "> GET /hello.txt HTTP/1.1" in err, err)
 
-        rc, out, _ = pqget("-C", ca, "-i", base + "/hello.txt")
+        rc, out, _ = PQCurl("-C", ca, "-i", base + "/hello.txt")
         lm = [l for l in out.split(b"\r\n") if l.startswith(b"Last-Modified:")][0].split(b": ", 1)[1].decode()
-        rc, out, err = pqget("-C", ca, "-i", "-H", "If-Modified-Since: " + lm, base + "/hello.txt")
-        check("pqhttpd: -H If-Modified-Since -> 304, no body",
+        rc, out, err = PQCurl("-C", ca, "-i", "-H", "If-Modified-Since: " + lm, base + "/hello.txt")
+        check("PQChttpd: -H If-Modified-Since -> 304, no body",
               rc == 0 and out.startswith(b"HTTP/1.1 304 ") and out.endswith(b"\r\n\r\n"), (rc, err))
 
         with open(os.path.join(www, "big.bin"), "rb") as f:
             want = hashlib.sha256(f.read()).hexdigest()
-        rc, out, _ = pqget("-C", ca, base + "/big.bin")
-        check("pqhttpd: 20 MB to stdout intact", rc == 0 and hashlib.sha256(out).hexdigest() == want)
+        rc, out, _ = PQCurl("-C", ca, base + "/big.bin")
+        check("PQChttpd: 20 MB to stdout intact", rc == 0 and hashlib.sha256(out).hexdigest() == want)
         dl = os.path.join(TMP, "dl")
         os.mkdir(dl)
         target = os.path.join(dl, "big.bin")
-        rc, _, err = pqget("-C", ca, "-o", target, base + "/big.bin")
+        rc, _, err = PQCurl("-C", ca, "-o", target, base + "/big.bin")
         with open(target, "rb") as f:
             got = hashlib.sha256(f.read()).hexdigest()
-        check("pqhttpd: -o writes the file intact", rc == 0 and got == want, err)
-        check("pqhttpd: -o leaves no temporary files", os.listdir(dl) == ["big.bin"], os.listdir(dl))
+        check("PQChttpd: -o writes the file intact", rc == 0 and got == want, err)
+        check("PQChttpd: -o leaves no temporary files", os.listdir(dl) == ["big.bin"], os.listdir(dl))
         with open(target, "wb") as f:
             f.write(b"KEEP")
-        rc, _, _ = pqget("-C", ca, "-f", "-o", target, base + "/hello.txt", base + "/nope")
+        rc, _, _ = PQCurl("-C", ca, "-f", "-o", target, base + "/hello.txt", base + "/nope")
         with open(target, "rb") as f:
             kept = f.read()
-        check("pqhttpd: failed run never replaces an existing -o file",
+        check("PQChttpd: failed run never replaces an existing -o file",
               rc == EX_HTTP and kept == b"KEEP" and os.listdir(dl) == ["big.bin"], (rc, kept, os.listdir(dl)))
-        rc, _, err = pqget("-C", ca, "-o", os.path.join(TMP, "no-such-dir", "f"), base + "/hello.txt")
-        check("pqhttpd: -o into a missing directory -> 1", rc == EX_LOCAL, err)
+        rc, _, err = PQCurl("-C", ca, "-o", os.path.join(TMP, "no-such-dir", "f"), base + "/hello.txt")
+        check("PQChttpd: -o into a missing directory -> 1", rc == EX_LOCAL, err)
 
         p1 = subprocess.Popen([A.client, "-C", ca, base + "/big.bin"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE)
@@ -319,29 +319,29 @@ def pqhttpd_tests(www, good, other):
         except subprocess.TimeoutExpired:
             p1.kill()
             rc, err = None, "hung"
-        check("pqhttpd: reader closing the pipe -> exit 1, no hang, no SIGPIPE death",
+        check("PQChttpd: reader closing the pipe -> exit 1, no hang, no SIGPIPE death",
               rc == EX_LOCAL and "cannot write output" in err, (rc, err))
 
         def one(i):
-            return pqget("-C", ca, base + "/hello.txt")[:2]
+            return PQCurl("-C", ca, base + "/hello.txt")[:2]
         with concurrent.futures.ThreadPoolExecutor(30) as ex:
             res = list(ex.map(one, range(30)))
-        check("pqhttpd: 30 concurrent clients", all(r == (0, b"hello world\n") for r in res))
+        check("PQChttpd: 30 concurrent clients", all(r == (0, b"hello world\n") for r in res))
 
-        rc, _, err = pqget(base + "/hello.txt")
-        check("pqhttpd: no trust anchor for the CA -> 2", rc == EX_CONN and "verification failed" in err, err)
-        rc, _, err = pqget("-C", os.path.join(other, "ca.pem"), base + "/hello.txt")
-        check("pqhttpd: different ML-DSA-87 CA -> 2", rc == EX_CONN and "verification failed" in err, err)
+        rc, _, err = PQCurl(base + "/hello.txt")
+        check("PQChttpd: no trust anchor for the CA -> 2", rc == EX_CONN and "verification failed" in err, err)
+        rc, _, err = PQCurl("-C", os.path.join(other, "ca.pem"), base + "/hello.txt")
+        check("PQChttpd: different ML-DSA-87 CA -> 2", rc == EX_CONN and "verification failed" in err, err)
 
         if A.fips_conf:
             env = dict(os.environ, OPENSSL_CONF=A.fips_conf)
-            rc, out, err = pqget("-F", "-C", ca, base + "/hello.txt", env=env)
-            check("pqhttpd: -F (FIPS provider only) works", rc == 0 and out == b"hello world\n", err)
-            rc, _, err = pqget("-F", "-C", ca, base + "/hello.txt",
-                               env=dict(os.environ, OPENSSL_CONF="/dev/null"))
-            check("pqhttpd: -F without a FIPS configuration -> 1", rc == EX_LOCAL and "FIPS" in err, err)
+            rc, out, err = PQCurl("-F", "-C", ca, base + "/hello.txt", env=env)
+            check("PQChttpd: -F (FIPS provider only) works", rc == 0 and out == b"hello world\n", err)
+            rc, _, err = PQCurl("-F", "-C", ca, base + "/hello.txt",
+                                env=dict(os.environ, OPENSSL_CONF="/dev/null"))
+            check("PQChttpd: -F without a FIPS configuration -> 1", rc == EX_LOCAL and "FIPS" in err, err)
         time.sleep(0.3)
-        check("pqhttpd: server saw no crashed connection", "died from signal" not in srv.text())
+        check("PQChttpd: server saw no crashed connection", "died from signal" not in srv.text())
     finally:
         srv.stop()
 
@@ -354,7 +354,7 @@ def policy_tests(good, other, bad):
     def against(cert, key, extra, client_ca, host="localhost", bind_all=False):
         s = start_s_server(cert, key, *extra, bind_all=bind_all)
         try:
-            return pqget("-C", client_ca, "https://%s:%d/" % (host, s.port), timeout=30)
+            return PQCurl("-C", client_ca, "https://%s:%d/" % (host, s.port), timeout=30)
         finally:
             s.stop()
 
@@ -363,7 +363,7 @@ def policy_tests(good, other, bad):
     s = start_s_server(gcert, gkey, *cnsa)
     try:
         url = "https://localhost:%d/" % s.port
-        rc, out, err = pqget("-C", ca, url, url)
+        rc, out, err = PQCurl("-C", ca, url, url)
     finally:
         s.stop()
     check("policy: server issuing session tickets, two connections, no resumption",
@@ -401,7 +401,7 @@ def policy_tests(good, other, bad):
                             "-CAfile", ecca, "-verify_return_error"] + cnsa,
                            input=b"", capture_output=True, timeout=20)
         control = r.returncode == 0 and b"Verify return code: 0" in r.stdout
-        rc, out, err = pqget("-C", ecca, "https://localhost:%d/" % s.port, timeout=30)
+        rc, out, err = PQCurl("-C", ecca, "https://localhost:%d/" % s.port, timeout=30)
     finally:
         s.stop()
     check("policy: control - stock OpenSSL verifies the ECDSA-signed ML-DSA-87 leaf", control)
@@ -492,8 +492,8 @@ def revocation_tests(www):
 
     def expect(name, srv, ca, crl, want, msg=None):
         before = srv.text().count(" 200 ")
-        rc, out, err = pqget("-v", "-C", ca, *(("-R", crl) if crl else ()),
-                             "https://localhost:%d/hello.txt" % srv.port)
+        rc, out, err = PQCurl("-v", "-C", ca, *(("-R", crl) if crl else ()),
+                              "https://localhost:%d/hello.txt" % srv.port)
         time.sleep(0.2)
         sent = srv.text().count(" 200 ") - before
         ok = rc == want and (out == b"hello world\n" if want == 0 else out == b"")
@@ -501,14 +501,14 @@ def revocation_tests(www):
         check("revocation: " + name, ok and sent == (1 if want == 0 else 0) and (msg is None or msg in err),
               (rc, sent, err))
 
-    srv = start_pqhttpd(www, pki)
+    srv = start_PQChttpd(www, pki)
     try:
         expect("mkcert.sh CRL_URL: its DER CRL is accepted", srv, os.path.join(pki, "ca.pem"),
                os.path.join(pki, "ca.crl"), EX_OK, "revocation: checked")
     finally:
         srv.stop()
 
-    srv, dsrv = start_pqhttpd(www, leaf), start_pqhttpd(www, deep)
+    srv, dsrv = start_PQChttpd(www, leaf), start_PQChttpd(www, deep)
     try:
         expect("PEM CRL without the certificate -> accepted", srv, root.pem, root_ok, EX_OK, "revocation: checked")
         fifo = os.path.join(TMP, "crl.fifo")
@@ -560,7 +560,7 @@ def revocation_tests(www):
         else:
             with open(fn, "wb") as f:
                 f.write(data)
-        rc, _, err = pqget("-C", root.pem, "-R", fn, "https://localhost:1/")
+        rc, _, err = PQCurl("-C", root.pem, "-R", fn, "https://localhost:1/")
         check("revocation: %s CRL file -> 1" % name, rc == EX_LOCAL and "CRL" in err, (rc, err))
 
 
@@ -575,8 +575,8 @@ def mock_tests(good):
         else:
             m = start_mock(responses, *flags, good=good)
         try:
-            r = pqget(*(["-C", ca] + list(args) + ["https://localhost:%d%s" % (m.port, u) for u in urls]),
-                      timeout=timeout)
+            r = PQCurl(*(["-C", ca] + list(args) + ["https://localhost:%d%s" % (m.port, u) for u in urls]),
+                       timeout=timeout)
         finally:
             time.sleep(0.1)
             m.stop()
@@ -694,7 +694,7 @@ def mock_tests(good):
     check("mock: request line, Host, User-Agent, custom headers, no fragment",
           rc == 0 and b"\nGET /a%20b/caf%C3%A9?x=1 HTTP/1.1\r\n" in log
           and any(l.startswith(b"Host: localhost:") for l in m)
-          and b"User-Agent: pqget/1.0" in m and b"X-Test: 1" in m and b'If-None-Match: "v1"' in m
+          and b"User-Agent: PQCurl/1.0" in m and b"X-Test: 1" in m and b'If-None-Match: "v1"' in m
           and b"frag" not in log, log)
 
     rc, out, err, log = run([OK + b"Content-Length: 2\r\n\r\nok"], urls=("/x/./y/../z/.?q=/../",))
@@ -723,7 +723,7 @@ def main():
     ap.add_argument("--fips-conf")
     A = ap.parse_args()
     A.client, A.server, A.mock = (os.path.abspath(p) for p in (A.client, A.server, A.mock))
-    TMP = tempfile.mkdtemp(prefix="pqget-test-")
+    TMP = tempfile.mkdtemp(prefix="PQCurl-test-")
     os.chmod(TMP, 0o755)
     try:
         good, other, bad = make_pkis()
@@ -742,7 +742,7 @@ def main():
                 os.chmod(os.path.join(dp, fn), 0o644)
 
         usage_tests(good)
-        pqhttpd_tests(www, good, other)
+        PQChttpd_tests(www, good, other)
         policy_tests(good, other, bad)
         revocation_tests(www)
         mock_tests(good)

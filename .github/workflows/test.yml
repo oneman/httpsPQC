@@ -113,7 +113,7 @@ jobs:
       - name: Interop tests
         run: |
           make OPENSSL="$PREFIX" test-interop INTEROP="--go go \
-              --rustls tests/interop/rustls/target/debug/pq-interop-peer \
+              --rustls tests/interop/rustls/target/debug/PQC-interop-peer \
               --boringssl $PEERS/boringssl/build/bssl \
               --aws-lc $PEERS/aws-lc/build/tool/bssl \
               --wolfssl $PEERS/wolfssl \
