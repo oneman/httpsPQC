@@ -1,0 +1,6 @@
+ok in this special subfolder we will do something interesting here,
+but not mentioned outside of this folder, we will copy in PQChttpd,
+the php version the client and the proxy, but in this modified derivitive
+mutant versions, we will support all the other non Post Quantum Crypto,
+the names of the programs and config and all the rest can replace PQC with
+wwC for whatever works Clear/Crypto.
