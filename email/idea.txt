@@ -1,0 +1,17 @@
+ok so.. its really very simple.. mail transport protocol server..
+need to make an email server just listening on TCP 25, the way it goes, well,
+the way the mail comes in mostly is that a connection comes in and then it barfs
+the most mangled looking bytes at you but atleast the line length is short.. so
+yeah say I just want to get all the mail for my company as I am the only person
+in it, well I do because it is so. Very little of the smtp protocol is even
+needed to know, some headers come in and your suppose to send ok, and then the
+mail is done after a few newlines, its all very simple, the main problem is ther
+is much mangling and recoding of every kind of attachement etc. Anyway yeah,
+so the mail program runs and it takes an argument or uses cwd, and whenever a
+mail comes in it can be dumped to a file. And then another program can demangle
+the files, that might the program easier to write bug free. so yeah thats really
+what email is in 2026
+
+make it so!
+
+/DR/
