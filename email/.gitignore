@@ -1,0 +1,7 @@
+/mailbag
+/unbag
+/mailbag-asan
+/unbag-asan
+*.eml
+*.part
+__pycache__/

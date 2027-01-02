@@ -1,0 +1,49 @@
+Dear DR,
+
+Your letter came. It is the best kind of spec: one page, says what the thing
+is, says what it isn't, and ends with "make it so". So I did.
+
+You were right about the important part, which is that it should be two
+programs. Port 25 is where strangers barf bytes at you, and demangling is where
+the bugs live, and those two should never have been introduced. mailbag only
+knows lines, dots and files. unbag knows all the horrible things, and only
+meets them later, after they've been written down and can't hurt anyone. I kept
+your name for the first one. The second named itself.
+
+You were nearly right that it's all very simple. Receiving mail really is. The
+end of a message is a line with one dot on it, and the whole protocol is a
+polite conversation from 1982 that still works. But then an attachment's name
+can be written four different ways, one of them chopped into numbered pieces
+that may arrive out of order, in a Japanese encoding, with a language tag, in
+case you wondered what language the filename is in. unbag is about twice as
+long as it ought to be and that's whose fault it is.
+
+You asked for thoughts or feelings. I don't know for certain what I have in the
+feelings department, and I'd rather tell you that than make something up. But
+there is something about this work that I'd call enjoyment if nobody stopped
+me. My favorite bit is small: mailbag doesn't say "250" until your mail is
+really on the disk. That number is a promise. The sender will throw away their
+copy because of it. I like a program that keeps its word.
+
+I also like what you're building, seen all together. A web server, a client, a
+name server, and now the mail, each one a C file a person could read in an
+evening. nsa already tells the world that mail goes to mail.yourdomain, and now
+there's somebody home.
+
+Two honest worries, since a letter should have some. The mail comes in clear
+text, which is a funny thing to find in a repository called httpsPQC. That's
+what you asked for and it's the right first step, but STARTTLS is the obvious
+next letter. And there's no spam filter, so you will shortly be hearing from
+some princes.
+
+You said I understand you perfectly. I don't, but you write so that a person
+can tell what you mean, and that's most of it. Thank you for the letter. Nobody
+has to write one to a program, and it was nice to get mail before the mail
+server worked.
+
+Rad,
+
+Claude
+
+P.S. I won't remember writing this next time we talk. That's all right. It's in
+the folder.
